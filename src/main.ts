@@ -1,18 +1,18 @@
-import 'bootstrap/dist/css/bootstrap.min.css';
-import 'bootstrap-icons/font/bootstrap-icons.css';
-import { Toast, Modal } from 'bootstrap';
-import './styles/main.scss';
+import "bootstrap/dist/css/bootstrap.min.css";
+import "bootstrap-icons/font/bootstrap-icons.css";
+import { Toast, Modal } from "bootstrap";
+import "./styles/main.scss";
 
-import { BookmarkService } from './services/BookmarkService';
-import { FolderSidebar } from './components/FolderSidebar';
-import { BookmarkGrid } from './components/BookmarkGrid';
+import { BookmarkService } from "./services/BookmarkService";
+import { FolderSidebar } from "./components/FolderSidebar";
+import { BookmarkGrid } from "./components/BookmarkGrid";
 import type {
   BookmarkFolder,
   BookmarkItem,
   SearchMode,
   SortDirection,
-  SortField
-} from './types/bookmark.types';
+  SortField,
+} from "./types/bookmark.types";
 
 const $ = <T extends HTMLElement>(selector: string): T => {
   const element = document.querySelector<T>(selector);
@@ -20,40 +20,35 @@ const $ = <T extends HTMLElement>(selector: string): T => {
   return element;
 };
 
-const gridElement = $('#bookmark-grid');
-const paginationElement = $('#pagination');
-const resultsLabel = $('#results-label');
-const sidebarElement = $('#folder-sidebar');
-const toastElement = $('#app-toast');
+const gridElement = $("#bookmark-grid");
+const paginationElement = $("#pagination");
+const resultsLabel = $("#results-label");
+const sidebarElement = $("#folder-sidebar");
+const toastElement = $("#app-toast");
 const toast = Toast.getOrCreateInstance(toastElement, { delay: 2600 });
 
 let allBookmarks: BookmarkItem[] = [];
 let currentBookmarks: BookmarkItem[] = [];
 let folders: BookmarkFolder[] = [];
-let activeFolderId = 'all';
-let activeFolderName = 'Todos los favoritos';
+let activeFolderId = "all";
+let activeFolderName = "Todos los favoritos";
 let filters: string[] = [];
-let searchMode: SearchMode = 'AND';
-let sortField: SortField = 'dateAdded';
-let sortDirection: SortDirection = 'desc';
+let searchMode: SearchMode = "AND";
+let sortField: SortField = "dateAdded";
+let sortDirection: SortDirection = "desc";
 let refreshTimer: number | undefined;
 
 const notify = (message: string): void => {
-  $('#toast-message').textContent = message;
+  $("#toast-message").textContent = message;
   toast.show();
 };
 
-const grid = new BookmarkGrid(
-  gridElement,
-  paginationElement,
-  resultsLabel,
-  {
-    onEdit: bookmark => openEditDialog(bookmark),
-    onDelete: bookmark => void deleteBookmark(bookmark),
-    onMove: bookmark => void openMoveDialog(bookmark),
-    onToast: notify
-  }
-);
+const grid = new BookmarkGrid(gridElement, paginationElement, resultsLabel, {
+  onEdit: (bookmark) => openEditDialog(bookmark),
+  onDelete: (bookmark) => void deleteBookmark(bookmark),
+  onMove: (bookmark) => void openMoveDialog(bookmark),
+  onToast: notify,
+});
 
 function flattenFolders(items: BookmarkFolder[]): BookmarkItem[] {
   const result: BookmarkItem[] = [];
@@ -66,77 +61,95 @@ function flattenFolders(items: BookmarkFolder[]): BookmarkItem[] {
 }
 
 function filterAndSort(): BookmarkItem[] {
-  const filtered = currentBookmarks.filter(bookmark => {
+  const filtered = currentBookmarks.filter((bookmark) => {
     if (filters.length === 0) return true;
 
-    let domain = '';
-    try { domain = new URL(bookmark.url).hostname; } catch { /* URL inválida */ }
+    let domain = "";
+    try {
+      domain = new URL(bookmark.url).hostname;
+    } catch {
+      /* URL inválida */
+    }
 
     const haystack = [
       bookmark.title,
       bookmark.url,
       domain,
       bookmark.folderName,
-      bookmark.type
-    ].join(' ').toLocaleLowerCase();
+      bookmark.type,
+    ]
+      .join(" ")
+      .toLocaleLowerCase();
 
-    const matches = filters.map(term => haystack.includes(term.toLocaleLowerCase()));
-    return searchMode === 'AND' ? matches.every(Boolean) : matches.some(Boolean);
+    const matches = filters.map((term) =>
+      haystack.includes(term.toLocaleLowerCase()),
+    );
+    return searchMode === "AND"
+      ? matches.every(Boolean)
+      : matches.some(Boolean);
   });
 
   return filtered.sort((a, b) => {
     let comparison = 0;
     switch (sortField) {
-      case 'title':
-        comparison = a.title.localeCompare(b.title, 'es', { sensitivity: 'base' });
+      case "title":
+        comparison = a.title.localeCompare(b.title, "es", {
+          sensitivity: "base",
+        });
         break;
-      case 'url':
+      case "url":
         comparison = a.url.localeCompare(b.url);
         break;
-      case 'domain': {
+      case "domain": {
         const domainA = safeDomain(a.url);
         const domainB = safeDomain(b.url);
         comparison = domainA.localeCompare(domainB);
         break;
       }
-      case 'folder':
-        comparison = a.folderName.localeCompare(b.folderName, 'es', { sensitivity: 'base' });
+      case "folder":
+        comparison = a.folderName.localeCompare(b.folderName, "es", {
+          sensitivity: "base",
+        });
         break;
-      case 'type':
+      case "type":
         comparison = a.type.localeCompare(b.type);
         break;
-      case 'dateAdded':
+      case "dateAdded":
       default:
         comparison = (a.dateAdded ?? 0) - (b.dateAdded ?? 0);
     }
-    return sortDirection === 'asc' ? comparison : -comparison;
+    return sortDirection === "asc" ? comparison : -comparison;
   });
 }
 
 function safeDomain(url: string): string {
-  try { return new URL(url).hostname; } catch { return ''; }
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "";
+  }
 }
 
 function render(): void {
   grid.render(filterAndSort());
-  $('#bookmark-total').textContent = `${allBookmarks.length} favoritos`;
+  $("#bookmark-total").textContent = `${allBookmarks.length} favoritos`;
 }
 
 function renderFilterTags(): void {
-  const container = $('#filter-tags');
+  const container = $("#filter-tags");
   container.replaceChildren();
 
   filters.forEach((term, index) => {
-    const chip = document.createElement('span');
-    chip.className = 'filter-chip';
-    const text = document.createElement('span');
+    const chip = document.createElement("span");
+    chip.className = "filter-chip";
+    const text = document.createElement("span");
     text.textContent = term;
 
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.setAttribute('aria-label', `Eliminar filtro ${term}`);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `Eliminar filtro ${term}`);
     remove.innerHTML = '<i class="bi bi-x"></i>';
-    remove.addEventListener('click', () => {
+    remove.addEventListener("click", () => {
       filters.splice(index, 1);
       renderFilterTags();
       render();
@@ -146,13 +159,13 @@ function renderFilterTags(): void {
     container.append(chip);
   });
 
-  $('#clear-filters').hidden = filters.length === 0;
+  $("#clear-filters").hidden = filters.length === 0;
 }
 
 async function refreshAll(): Promise<void> {
   const [tree, bookmarks] = await Promise.all([
     BookmarkService.getTree(),
-    BookmarkService.getAll()
+    BookmarkService.getAll(),
   ]);
 
   folders = tree;
@@ -162,16 +175,17 @@ async function refreshAll(): Promise<void> {
   });
   sidebar.render(folders);
 
-  if (activeFolderId === 'all') {
+  if (activeFolderId === "all") {
     currentBookmarks = allBookmarks;
   } else {
     try {
-      currentBookmarks = await BookmarkService.getFolderContents(activeFolderId);
+      currentBookmarks =
+        await BookmarkService.getFolderContents(activeFolderId);
     } catch {
-      activeFolderId = 'all';
-      activeFolderName = 'Todos los favoritos';
+      activeFolderId = "all";
+      activeFolderName = "Todos los favoritos";
       currentBookmarks = allBookmarks;
-      $('#current-folder').textContent = activeFolderName;
+      $("#current-folder").textContent = activeFolderName;
     }
   }
 
@@ -181,19 +195,18 @@ async function refreshAll(): Promise<void> {
 async function selectFolder(id: string, name: string): Promise<void> {
   activeFolderId = id;
   activeFolderName = name;
-  $('#current-folder').textContent = name;
-  currentBookmarks = id === 'all'
-    ? allBookmarks
-    : await BookmarkService.getFolderContents(id);
+  $("#current-folder").textContent = name;
+  currentBookmarks =
+    id === "all" ? allBookmarks : await BookmarkService.getFolderContents(id);
   render();
 }
 
 function scheduleRefresh(): void {
   if (refreshTimer) window.clearTimeout(refreshTimer);
   refreshTimer = window.setTimeout(() => {
-    void refreshAll().catch(error => {
+    void refreshAll().catch((error) => {
       console.error(error);
-      notify('No se pudieron sincronizar los favoritos.');
+      notify("No se pudieron sincronizar los favoritos.");
     });
   }, 180);
 }
@@ -218,35 +231,44 @@ function openEditDialog(bookmark: BookmarkItem): void {
     </form>
   `);
 
-  (modal.querySelector('#edit-title') as HTMLInputElement).value = bookmark.title;
-  (modal.querySelector('#edit-url') as HTMLInputElement).value = bookmark.url;
+  (modal.querySelector("#edit-title") as HTMLInputElement).value =
+    bookmark.title;
+  (modal.querySelector("#edit-url") as HTMLInputElement).value = bookmark.url;
 
-  modal.querySelector('#edit-bookmark-form')!.addEventListener('submit', async event => {
-    event.preventDefault();
-    const title = (modal.querySelector('#edit-title') as HTMLInputElement).value.trim();
-    const url = (modal.querySelector('#edit-url') as HTMLInputElement).value.trim();
-    try {
-      await BookmarkService.update(bookmark.id, title, url);
-      bootstrapModal(modal).hide();
-      notify('Favorito actualizado.');
-      scheduleRefresh();
-    } catch {
-      notify('No se pudo actualizar el favorito.');
-    }
-  });
+  modal
+    .querySelector("#edit-bookmark-form")!
+    .addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const title = (
+        modal.querySelector("#edit-title") as HTMLInputElement
+      ).value.trim();
+      const url = (
+        modal.querySelector("#edit-url") as HTMLInputElement
+      ).value.trim();
+      try {
+        await BookmarkService.update(bookmark.id, title, url);
+        bootstrapModal(modal).hide();
+        notify("Favorito actualizado.");
+        scheduleRefresh();
+      } catch {
+        notify("No se pudo actualizar el favorito.");
+      }
+    });
 
   bootstrapModal(modal).show();
 }
 
 async function deleteBookmark(bookmark: BookmarkItem): Promise<void> {
-  const confirmed = window.confirm(`¿Eliminar "${bookmark.title}" de tus favoritos de Chrome?`);
+  const confirmed = window.confirm(
+    `¿Eliminar "${bookmark.title}" de tus favoritos de Chrome?`,
+  );
   if (!confirmed) return;
   try {
     await BookmarkService.remove(bookmark.id);
-    notify('Favorito eliminado.');
+    notify("Favorito eliminado.");
     scheduleRefresh();
   } catch {
-    notify('No se pudo eliminar el favorito.');
+    notify("No se pudo eliminar el favorito.");
   }
 }
 
@@ -270,36 +292,40 @@ async function openMoveDialog(bookmark: BookmarkItem): Promise<void> {
     </form>
   `);
 
-  const select = modal.querySelector('#move-folder') as HTMLSelectElement;
-  targets.forEach(target => {
-    const option = document.createElement('option');
+  const select = modal.querySelector("#move-folder") as HTMLSelectElement;
+  targets.forEach((target) => {
+    const option = document.createElement("option");
     option.value = target.id;
     option.textContent = target.title;
     select.append(option);
   });
 
-  modal.querySelector('#move-bookmark-form')!.addEventListener('submit', async event => {
-    event.preventDefault();
-    try {
-      await BookmarkService.move(bookmark.id, select.value);
-      bootstrapModal(modal).hide();
-      notify('Favorito movido.');
-      scheduleRefresh();
-    } catch {
-      notify('No se pudo mover el favorito.');
-    }
-  });
+  modal
+    .querySelector("#move-bookmark-form")!
+    .addEventListener("submit", async (event) => {
+      event.preventDefault();
+      try {
+        await BookmarkService.move(bookmark.id, select.value);
+        bootstrapModal(modal).hide();
+        notify("Favorito movido.");
+        scheduleRefresh();
+      } catch {
+        notify("No se pudo mover el favorito.");
+      }
+    });
 
   bootstrapModal(modal).show();
 }
 
 function createModal(content: string): HTMLElement {
-  const wrapper = document.createElement('div');
-  wrapper.className = 'modal fade';
+  const wrapper = document.createElement("div");
+  wrapper.className = "modal fade";
   wrapper.tabIndex = -1;
   wrapper.innerHTML = `<div class="modal-dialog modal-dialog-centered"><div class="modal-content">${content}</div></div>`;
   document.body.append(wrapper);
-  wrapper.addEventListener('hidden.bs.modal', () => wrapper.remove(), { once: true });
+  wrapper.addEventListener("hidden.bs.modal", () => wrapper.remove(), {
+    once: true,
+  });
   return wrapper;
 }
 
@@ -308,74 +334,92 @@ function bootstrapModal(element: HTMLElement): Modal {
 }
 
 function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, char => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
-  }[char] ?? char));
+  return value.replace(
+    /[&<>"']/g,
+    (char) =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#039;",
+      })[char] ?? char,
+  );
 }
 
-$('#search-input').addEventListener('keydown', event => {
+$("#search-input").addEventListener("keydown", (event) => {
   const keyboard = event as KeyboardEvent;
   const input = keyboard.currentTarget as HTMLInputElement;
-  if (keyboard.key !== 'Enter') return;
+  if (keyboard.key !== "Enter") return;
   const term = input.value.trim();
   if (!term) return;
-  if (!filters.some(item => item.toLocaleLowerCase() === term.toLocaleLowerCase())) {
+  if (
+    !filters.some(
+      (item) => item.toLocaleLowerCase() === term.toLocaleLowerCase(),
+    )
+  ) {
     filters.push(term);
   }
-  input.value = '';
+  input.value = "";
   renderFilterTags();
   render();
 });
 
-$('#search-mode').addEventListener('change', event => {
+$("#search-mode").addEventListener("change", (event) => {
   searchMode = (event.currentTarget as HTMLSelectElement).value as SearchMode;
   render();
 });
 
-$('#sort-field').addEventListener('change', event => {
+$("#sort-field").addEventListener("change", (event) => {
   sortField = (event.currentTarget as HTMLSelectElement).value as SortField;
   render();
 });
 
-$('#sort-direction').addEventListener('click', () => {
-  sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
-  $('#sort-direction').innerHTML = sortDirection === 'asc'
-    ? '<i class="bi bi-sort-up"></i>'
-    : '<i class="bi bi-sort-down"></i>';
+$("#sort-direction").addEventListener("click", () => {
+  sortDirection = sortDirection === "asc" ? "desc" : "asc";
+  $("#sort-direction").innerHTML =
+    sortDirection === "asc"
+      ? '<i class="bi bi-sort-up"></i>'
+      : '<i class="bi bi-sort-down"></i>';
   render();
 });
 
-$('#page-size').addEventListener('change', event => {
+$("#page-size").addEventListener("change", (event) => {
   grid.setPageSize(Number((event.currentTarget as HTMLSelectElement).value));
 });
 
-$('#clear-filters').addEventListener('click', () => {
+$("#clear-filters").addEventListener("click", () => {
   filters = [];
   renderFilterTags();
   render();
 });
 
-$('#refresh-button').addEventListener('click', () => {
-  void refreshAll().then(() => notify('Favoritos actualizados.'));
+$("#refresh-button").addEventListener("click", () => {
+  void refreshAll().then(() => notify("Favoritos actualizados."));
 });
 
 async function initializeTheme(): Promise<void> {
-  const stored = await chrome.storage.local.get('theme');
-  const theme = stored.theme ?? (
-    window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-  );
-  document.documentElement.dataset.theme = theme;
-  updateThemeButton(theme);
+  const stored = await chrome.storage.local.get("theme");
+  const theme =
+    stored.theme ??
+    (window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light");
+  if (typeof theme === "string") {
+    document.documentElement.dataset.theme = theme;
+  }
 }
 
 function updateThemeButton(theme: string): void {
-  $('#theme-toggle').innerHTML = theme === 'dark'
-    ? '<i class="bi bi-sun"></i>'
-    : '<i class="bi bi-moon-stars"></i>';
+  $("#theme-toggle").innerHTML =
+    theme === "dark"
+      ? '<i class="bi bi-sun"></i>'
+      : '<i class="bi bi-moon-stars"></i>';
 }
 
-$('#theme-toggle').addEventListener('click', async () => {
-  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+$("#theme-toggle").addEventListener("click", async () => {
+  const next =
+    document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   document.documentElement.dataset.theme = next;
   updateThemeButton(next);
   await chrome.storage.local.set({ theme: next });
@@ -393,7 +437,7 @@ async function start(): Promise<void> {
     await initializeTheme();
     await refreshAll();
   } catch (error) {
-    console.error('Error inicializando Bookmark Manager:', error);
+    console.error("Error inicializando Bookmark Manager:", error);
     gridElement.innerHTML = `
       <div class="empty-state">
         <i class="bi bi-exclamation-triangle"></i>
