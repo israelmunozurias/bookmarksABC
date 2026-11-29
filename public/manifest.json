@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "Bookmark Manager",
+  "version": "1.1.0",
+  "description": "Administrador visual de favoritos de Chrome.",
+  "permissions": [
+    "bookmarks",
+    "storage",
+    "favicon"
+  ],
+  "host_permissions": [
+    "https://img.youtube.com/*",
+    "https://vimeo.com/*",
+    "https://www.dailymotion.com/*",
+    "https://api.dailymotion.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Abrir Bookmark Manager"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; img-src 'self' data: https://img.youtube.com https://i.vimeocdn.com https://*.vimeocdn.com https://*.dmcdn.net https://*.dailymotion.com;"
+  }
+}

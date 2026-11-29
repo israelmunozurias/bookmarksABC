@@ -1,0 +1,164 @@
+import { Modal } from 'bootstrap';
+import type { BookmarkItem } from '../types/bookmark.types';
+import { ThumbnailService } from '../services/ThumbnailService';
+
+export interface BookmarkCardActions {
+  onEdit: (bookmark: BookmarkItem) => void;
+  onDelete: (bookmark: BookmarkItem) => void;
+  onMove: (bookmark: BookmarkItem) => void;
+  onToast: (message: string) => void;
+}
+
+export class BookmarkCard {
+  static render(bookmark: BookmarkItem, actions: BookmarkCardActions): HTMLElement {
+    const card = document.createElement('article');
+    card.className = 'bookmark-card';
+
+    const imageWrap = document.createElement('div');
+    imageWrap.className = 'bookmark-image-container';
+
+    const thumbnail = document.createElement('img');
+    thumbnail.className = 'bookmark-thumbnail';
+    thumbnail.src = bookmark.thumbnail;
+    thumbnail.alt = `Miniatura de ${bookmark.title}`;
+    thumbnail.loading = 'lazy';
+    thumbnail.referrerPolicy = 'no-referrer';
+    thumbnail.onerror = () => {
+      thumbnail.onerror = null;
+      thumbnail.src = bookmark.favicon;
+      thumbnail.classList.add('thumbnail-fallback');
+    };
+
+    const favicon = document.createElement('img');
+    favicon.className = 'bookmark-favicon';
+    favicon.src = bookmark.favicon;
+    favicon.alt = 'Favicon';
+    favicon.title = 'Icono del sitio';
+    favicon.onerror = () => favicon.remove();
+
+    const type = document.createElement('span');
+    type.className = `bookmark-type ${bookmark.type}`;
+    type.textContent = bookmark.type === 'video' ? 'VIDEO' : 'PÁGINA';
+
+    imageWrap.append(thumbnail, favicon, type);
+
+    const body = document.createElement('div');
+    body.className = 'bookmark-card-body';
+
+    const date = document.createElement('div');
+    date.className = 'bookmark-date';
+    date.textContent = bookmark.dateAdded
+      ? new Date(bookmark.dateAdded).toLocaleDateString('es-MX', {
+          year: 'numeric', month: 'short', day: 'numeric'
+        })
+      : 'Fecha no disponible';
+
+    const title = document.createElement('h2');
+    title.className = 'bookmark-title';
+    title.textContent = bookmark.title;
+    title.title = bookmark.title;
+
+    const folder = document.createElement('div');
+    folder.className = 'bookmark-folder';
+    folder.innerHTML = '<i class="bi bi-folder2"></i>';
+    const folderText = document.createElement('span');
+    folderText.textContent = bookmark.folderName;
+    folder.append(folderText);
+
+    const footer = document.createElement('div');
+    footer.className = 'bookmark-footer';
+
+    const shortUrl = document.createElement('span');
+    shortUrl.className = 'bookmark-url';
+    shortUrl.textContent = bookmark.url;
+    shortUrl.title = bookmark.url;
+
+    const urlButton = document.createElement('button');
+    urlButton.className = 'icon-button';
+    urlButton.type = 'button';
+    urlButton.title = 'Mostrar URL completa';
+    urlButton.setAttribute('aria-label', 'Mostrar URL completa');
+    urlButton.innerHTML = '<i class="bi bi-three-dots"></i>';
+
+    const details = document.createElement('div');
+    details.className = 'bookmark-url-details';
+    details.hidden = true;
+
+    const fullUrl = document.createElement('a');
+    fullUrl.href = bookmark.url;
+    fullUrl.target = '_blank';
+    fullUrl.rel = 'noopener noreferrer';
+    fullUrl.textContent = bookmark.url;
+
+    const copy = document.createElement('button');
+    copy.className = 'btn btn-sm btn-outline-secondary mt-2';
+    copy.type = 'button';
+    copy.innerHTML = '<i class="bi bi-copy me-1"></i>Copiar URL';
+    copy.addEventListener('click', async event => {
+      event.stopPropagation();
+      try {
+        await navigator.clipboard.writeText(bookmark.url);
+        actions.onToast('URL copiada al portapapeles.');
+      } catch {
+        actions.onToast('No se pudo copiar la URL.');
+      }
+    });
+
+    details.append(fullUrl, copy);
+    urlButton.addEventListener('click', event => {
+      event.stopPropagation();
+      details.hidden = !details.hidden;
+      urlButton.innerHTML = details.hidden
+        ? '<i class="bi bi-three-dots"></i>'
+        : '<i class="bi bi-chevron-up"></i>';
+    });
+
+    footer.append(shortUrl, urlButton);
+
+    const actionsRow = document.createElement('div');
+    actionsRow.className = 'bookmark-actions';
+
+    const edit = this.actionButton('Editar', 'bi-pencil', () => actions.onEdit(bookmark));
+    const move = this.actionButton('Mover', 'bi-folder-symlink', () => actions.onMove(bookmark));
+    const remove = this.actionButton('Eliminar', 'bi-trash', () => actions.onDelete(bookmark));
+    actionsRow.append(edit, move, remove);
+
+    body.append(date, title, folder, footer, details, actionsRow);
+    card.append(imageWrap, body);
+
+    card.addEventListener('click', event => {
+      const target = event.target as HTMLElement;
+      if (target.closest('button, a, input, select')) return;
+      void chrome.tabs.create({ url: bookmark.url });
+    });
+    card.title = 'Abrir en una pestaña nueva';
+
+    // La miniatura se resuelve de forma asíncrona; la tarjeta no espera la API del proveedor.
+    void ThumbnailService.resolveThumbnail(bookmark.url).then(result => {
+      if (result && thumbnail.isConnected) {
+        thumbnail.src = result;
+        thumbnail.classList.remove('thumbnail-fallback');
+      }
+    });
+
+    return card;
+  }
+
+  private static actionButton(
+    label: string,
+    icon: string,
+    callback: () => void
+  ): HTMLButtonElement {
+    const button = document.createElement('button');
+    button.className = 'bookmark-action-button';
+    button.type = 'button';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.innerHTML = `<i class="bi ${icon}"></i><span>${label}</span>`;
+    button.addEventListener('click', event => {
+      event.stopPropagation();
+      callback();
+    });
+    return button;
+  }
+}

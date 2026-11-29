@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>Bookmark Manager</title>
+</head>
+<body>
+  <div class="app-layout">
+    <aside class="sidebar">
+      <div class="brand"><i class="bi bi-bookmarks-fill"></i><span>Bookmark Manager</span></div>
+      <div class="sidebar-heading">BIBLIOTECA</div>
+      <nav id="folder-sidebar" aria-label="Carpetas de favoritos"></nav>
+      <div class="sidebar-bottom">
+        <span class="small text-muted" id="bookmark-total">Cargando favoritos…</span>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div>
+          <div class="breadcrumb-label">BIBLIOTECA / FAVORITOS</div>
+          <h1 id="current-folder">Todos los favoritos</h1>
+          <p class="subtitle">Organiza, busca y administra tus sitios guardados.</p>
+        </div>
+        <div class="topbar-actions">
+          <button id="refresh-button" class="btn btn-outline-secondary" title="Actualizar favoritos" aria-label="Actualizar favoritos">
+            <i class="bi bi-arrow-clockwise"></i>
+          </button>
+          <button id="theme-toggle" class="btn btn-outline-secondary" title="Cambiar tema" aria-label="Cambiar tema">
+            <i class="bi bi-moon-stars"></i>
+          </button>
+        </div>
+      </header>
+
+      <section class="toolbar" aria-label="Búsqueda y ordenamiento">
+        <div class="search-container">
+          <i class="bi bi-search"></i>
+          <input id="search-input" type="text" placeholder="Escribe una palabra y presiona Enter…" autocomplete="off">
+          <kbd>Enter</kbd>
+        </div>
+        <select id="search-mode" class="form-select" aria-label="Modo de búsqueda">
+          <option value="AND">Todas (AND)</option>
+          <option value="OR">Cualquiera (OR)</option>
+        </select>
+        <select id="sort-field" class="form-select" aria-label="Ordenar por">
+          <option value="dateAdded">Fecha agregada</option>
+          <option value="title">Nombre</option>
+          <option value="url">URL</option>
+          <option value="domain">Dominio</option>
+          <option value="folder">Carpeta</option>
+          <option value="type">Tipo</option>
+        </select>
+        <button id="sort-direction" class="btn btn-outline-secondary" title="Cambiar dirección del orden">
+          <i class="bi bi-sort-down"></i>
+        </button>
+      </section>
+
+      <div class="filter-row">
+        <div id="filter-tags" class="filter-tags"></div>
+        <button id="clear-filters" class="btn btn-sm btn-link" hidden>Limpiar filtros</button>
+      </div>
+
+      <section class="results-toolbar">
+        <div id="results-label" class="results-label">Cargando…</div>
+        <div class="page-size-control">
+          <label for="page-size">Mostrar</label>
+          <select id="page-size" class="form-select form-select-sm">
+            <option value="24" selected>24</option>
+            <option value="48">48</option>
+            <option value="72">72</option>
+            <option value="96">96</option>
+          </select>
+          <span>por página</span>
+        </div>
+      </section>
+
+      <section id="bookmark-grid" class="bookmark-grid" aria-live="polite"></section>
+      <nav id="pagination" class="pagination-wrap" aria-label="Paginación"></nav>
+    </main>
+  </div>
+
+  <div class="toast-container position-fixed bottom-0 end-0 p-3">
+    <div id="app-toast" class="toast" role="status" aria-live="polite" aria-atomic="true">
+      <div class="toast-body d-flex align-items-center justify-content-between gap-3">
+        <span id="toast-message"></span>
+        <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Cerrar"></button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
