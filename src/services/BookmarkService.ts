@@ -32,7 +32,7 @@ export class BookmarkService {
 
   private static mapBookmark(node: ChromeNode, folderName: string): BookmarkItem {
     const url = node.url ?? '';
-    const video = ThumbnailService.isVideo(url);
+    const video = this.isVideoUrl(url);
     return {
       id: node.id,
       title: node.title || url,
@@ -42,8 +42,18 @@ export class BookmarkService {
       folderName,
       type: video ? 'video' : 'page',
       favicon: ThumbnailService.getFavicon(url),
-      thumbnail: ThumbnailService.getFallbackThumbnail(url)
+      thumbnail: ThumbnailService.getFavicon(url)
     };
+  }
+
+  private static isVideoUrl(url: string): boolean {
+    try {
+      const parsed = new URL(url);
+      return /(^|\.)youtu\.be$|(^|\.)youtube\.com$|(^|\.)vimeo\.com$|(^|\.)dailymotion\.com$/i.test(parsed.hostname)
+        || /\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(parsed.pathname + parsed.search);
+    } catch {
+      return false;
+    }
   }
 
   static async getAll(): Promise<BookmarkItem[]> {

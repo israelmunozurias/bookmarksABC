@@ -13,11 +13,13 @@
       <div class="sidebar-heading">BIBLIOTECA</div>
       <nav id="folder-sidebar" aria-label="Carpetas de favoritos"></nav>
       <div class="sidebar-bottom">
-        <span class="small text-muted" id="bookmark-total">Cargando favoritos…</span>
+        <span class="small text-muted d-block mb-3" id="bookmark-total">Cargando favoritos…</span>
+        <button id="open-rules" class="folder-item w-100" type="button"><i class="bi bi-sliders"></i><span>Reglas de vista previa</span></button>
       </div>
     </aside>
 
     <main class="main-content">
+      <div id="library-view">
       <header class="topbar">
         <div>
           <div class="breadcrumb-label">BIBLIOTECA / FAVORITOS</div>
@@ -78,6 +80,39 @@
 
       <section id="bookmark-grid" class="bookmark-grid" aria-live="polite"></section>
       <nav id="pagination" class="pagination-wrap" aria-label="Paginación"></nav>
+      </div>
+
+      <section id="rules-view" hidden>
+        <header class="topbar">
+          <div>
+            <div class="breadcrumb-label">CONFIGURACIÓN / MINIATURAS</div>
+            <h1>Reglas de vista previa</h1>
+            <p class="subtitle">Define cómo reconocer una URL y cómo construir su imagen o página embebida.</p>
+          </div>
+          <button id="back-library" class="btn btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>Volver a favoritos</button>
+        </header>
+        <div class="rules-help">
+          <strong>Variables disponibles para la plantilla</strong>
+          <p class="mb-1"><code>{url}</code>, <code>{origin}</code>, <code>{hostname}</code>, <code>{pathname}</code>, <code>{search}</code>, <code>{hash}</code></p>
+          <p class="mb-0">También puedes extraer partes: <code>{query:v}</code> toma un parámetro de búsqueda y <code>{path:0}</code> toma el primer segmento de la ruta (índice desde 0). Usa <code>*</code> como comodín en el patrón.</p>
+        </div>
+        <form id="rule-form" class="rule-form card p-4 mb-4">
+          <input id="rule-id" type="hidden">
+          <div class="row g-3">
+            <div class="col-md-4"><label class="form-label" for="rule-name">Nombre de la regla</label><input id="rule-name" class="form-control" required placeholder="Ej. Twitch"></div>
+            <div class="col-md-8"><label class="form-label" for="rule-pattern">URL original / patrón</label><input id="rule-pattern" class="form-control" required placeholder="https://www.ejemplo.com/videos/*"></div>
+            <div class="col-md-8"><label class="form-label" for="rule-template">Plantilla de destino</label><input id="rule-template" class="form-control" type="text" required placeholder="https://www.ejemplo.com/embed/{path:1}"></div>
+            <div class="col-md-4"><label class="form-label" for="rule-mode">Tipo de vista previa</label><select id="rule-mode" class="form-select"><option value="iframe">Página / reproductor embebido</option><option value="image">Imagen directa</option></select></div>
+            <div class="col-12 d-flex align-items-center justify-content-between flex-wrap gap-2">
+              <div class="form-check"><input id="rule-enabled" class="form-check-input" type="checkbox" checked><label class="form-check-label" for="rule-enabled">Regla habilitada</label></div>
+              <div class="d-flex gap-2"><button id="cancel-rule-edit" class="btn btn-outline-secondary" type="button" hidden>Cancelar edición</button><button class="btn btn-primary" type="submit"><i class="bi bi-plus-lg me-1"></i>Guardar regla</button></div>
+            </div>
+          </div>
+          <div class="small text-muted mt-3">Ejemplo YouTube: patrón <code>https://www.youtube.com/watch*</code>, plantilla <code>https://www.youtube.com/embed/{query:v}</code>, tipo <em>iframe</em>.</div>
+        </form>
+        <div class="d-flex align-items-center justify-content-between mb-3"><h2 class="h5 mb-0">Reglas registradas</h2><span id="rules-count" class="small text-muted"></span></div>
+        <div id="rules-list" class="rules-list"></div>
+      </section>
     </main>
   </div>
 

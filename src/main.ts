@@ -6,6 +6,10 @@ import "./styles/main.scss";
 import { BookmarkService } from "./services/BookmarkService";
 import { FolderSidebar } from "./components/FolderSidebar";
 import { BookmarkGrid } from "./components/BookmarkGrid";
+import {
+  ThumbnailService,
+  type PreviewRule,
+} from "./services/ThumbnailService";
 import type {
   BookmarkFolder,
   BookmarkItem,
@@ -317,6 +321,109 @@ async function openMoveDialog(bookmark: BookmarkItem): Promise<void> {
   bootstrapModal(modal).show();
 }
 
+async function renderRules(): Promise<void> {
+  const rules = await ThumbnailService.getRules();
+  const list = $("#rules-list");
+  list.replaceChildren();
+  $("#rules-count").textContent = `${rules.length} reglas`;
+  if (!rules.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.innerHTML =
+      '<i class="bi bi-sliders"></i><h3>Aún no hay reglas</h3><p>Agrega una regla para convertir URLs de plataformas en imágenes o reproductores embebidos.</p>';
+    list.append(empty);
+    return;
+  }
+
+  rules.forEach((rule) => {
+    const item = document.createElement("article");
+    item.className = "rule-item";
+    const info = document.createElement("div");
+    const name = document.createElement("div");
+    name.className = "rule-item-title";
+    name.textContent = `${rule.name} · ${rule.enabled ? "Activa" : "Desactivada"}`;
+    const pattern = document.createElement("div");
+    pattern.className = "rule-item-meta";
+    pattern.textContent = `Coincide: ${rule.pattern}`;
+    const template = document.createElement("div");
+    template.className = "rule-item-meta";
+    template.textContent = `Destino (${rule.mode}): ${rule.template}`;
+    info.append(name, pattern, template);
+
+    const actions = document.createElement("div");
+    actions.className = "rule-item-actions";
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.textContent = "Editar";
+    edit.addEventListener("click", () => fillRuleForm(rule));
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.textContent = rule.enabled ? "Desactivar" : "Activar";
+    toggle.addEventListener("click", async () => {
+      await ThumbnailService.saveRules(
+        rules.map((item) =>
+          item.id === rule.id ? { ...item, enabled: !item.enabled } : item,
+        ),
+      );
+      await renderRules();
+      await refreshAll();
+    });
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Eliminar";
+    remove.addEventListener("click", async () => {
+      if (!window.confirm(`¿Eliminar la regla «${rule.name}»?`)) return;
+      await ThumbnailService.saveRules(
+        rules.filter((item) => item.id !== rule.id),
+      );
+      await renderRules();
+      await refreshAll();
+      notify("Regla eliminada.");
+    });
+    actions.append(edit, toggle, remove);
+    item.append(info, actions);
+    list.append(item);
+  });
+}
+
+function fillRuleForm(rule: PreviewRule): void {
+  ($("#rule-id") as HTMLInputElement).value = rule.id;
+  ($("#rule-name") as HTMLInputElement).value = rule.name;
+  ($("#rule-pattern") as HTMLInputElement).value = rule.pattern;
+  ($("#rule-template") as HTMLInputElement).value = rule.template;
+  ($("#rule-mode") as HTMLSelectElement).value = rule.mode;
+  ($("#rule-enabled") as HTMLInputElement).checked = rule.enabled;
+  $("#cancel-rule-edit").hidden = false;
+  const submit = $("#rule-form").querySelector<HTMLButtonElement>(
+    'button[type="submit"]',
+  );
+  if (submit) submit.textContent = "Guardar cambios";
+  $("#rule-form").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function resetRuleForm(): void {
+  ($("#rule-form") as HTMLFormElement).reset();
+  ($("#rule-id") as HTMLInputElement).value = "";
+  ($("#rule-enabled") as HTMLInputElement).checked = true;
+  $("#cancel-rule-edit").hidden = true;
+  const submit = $("#rule-form").querySelector<HTMLButtonElement>(
+    'button[type="submit"]',
+  );
+  if (submit)
+    submit.innerHTML = '<i class="bi bi-plus-lg me-1"></i>Guardar regla';
+}
+
+function showLibrary(): void {
+  $("#rules-view").hidden = true;
+  $("#library-view").hidden = false;
+}
+
+async function showRules(): Promise<void> {
+  $("#library-view").hidden = true;
+  $("#rules-view").hidden = false;
+  await renderRules();
+}
+
 function createModal(content: string): HTMLElement {
   const wrapper = document.createElement("div");
   wrapper.className = "modal fade";
@@ -423,6 +530,52 @@ $("#theme-toggle").addEventListener("click", async () => {
   document.documentElement.dataset.theme = next;
   updateThemeButton(next);
   await chrome.storage.local.set({ theme: next });
+});
+
+$("#open-rules").addEventListener("click", () => {
+  void showRules();
+});
+$("#back-library").addEventListener("click", showLibrary);
+$("#cancel-rule-edit").addEventListener("click", resetRuleForm);
+$("#rule-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const id = ($("#rule-id") as HTMLInputElement).value || crypto.randomUUID();
+  const name = ($("#rule-name") as HTMLInputElement).value.trim();
+  const pattern = ($("#rule-pattern") as HTMLInputElement).value.trim();
+  const template = ($("#rule-template") as HTMLInputElement).value.trim();
+  const mode = ($("#rule-mode") as HTMLSelectElement)
+    .value as PreviewRule["mode"];
+  const enabled = ($("#rule-enabled") as HTMLInputElement).checked;
+  if (!name || !pattern || !template || !/^https?:\/\//i.test(template)) {
+    notify(
+      "Completa los campos. La plantilla debe comenzar con http:// o https://",
+    );
+    return;
+  }
+  try {
+    const rules = await ThumbnailService.getRules();
+    const next: PreviewRule = { id, name, pattern, template, mode, enabled };
+    const exists = rules.some((rule) => rule.id === id);
+    await ThumbnailService.saveRules(
+      exists
+        ? rules.map((rule) => (rule.id === id ? next : rule))
+        : [...rules, next],
+    );
+    resetRuleForm();
+    await renderRules();
+    await refreshAll();
+    notify(exists ? "Regla actualizada." : "Regla guardada.");
+  } catch (error) {
+    console.error(error);
+    notify("No se pudo guardar la regla.");
+  }
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.previewRules) {
+    if (!$("#rules-view").hidden) void renderRules();
+    void refreshAll();
+  }
 });
 
 chrome.bookmarks.onCreated.addListener(scheduleRefresh);

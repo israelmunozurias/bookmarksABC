@@ -17,17 +17,15 @@ export class BookmarkCard {
     const imageWrap = document.createElement('div');
     imageWrap.className = 'bookmark-image-container';
 
+    const preview = document.createElement('div');
+    preview.className = 'bookmark-preview';
     const thumbnail = document.createElement('img');
     thumbnail.className = 'bookmark-thumbnail';
-    thumbnail.src = bookmark.thumbnail;
-    thumbnail.alt = `Miniatura de ${bookmark.title}`;
+    thumbnail.src = bookmark.favicon;
+    thumbnail.alt = `Vista previa de ${bookmark.title}`;
     thumbnail.loading = 'lazy';
     thumbnail.referrerPolicy = 'no-referrer';
-    thumbnail.onerror = () => {
-      thumbnail.onerror = null;
-      thumbnail.src = bookmark.favicon;
-      thumbnail.classList.add('thumbnail-fallback');
-    };
+    thumbnail.onerror = () => { thumbnail.onerror = null; thumbnail.classList.add('thumbnail-fallback'); };
 
     const favicon = document.createElement('img');
     favicon.className = 'bookmark-favicon';
@@ -40,7 +38,8 @@ export class BookmarkCard {
     type.className = `bookmark-type ${bookmark.type}`;
     type.textContent = bookmark.type === 'video' ? 'VIDEO' : 'PÁGINA';
 
-    imageWrap.append(thumbnail, favicon, type);
+    preview.append(thumbnail);
+    imageWrap.append(preview, favicon, type);
 
     const body = document.createElement('div');
     body.className = 'bookmark-card-body';
@@ -134,12 +133,22 @@ export class BookmarkCard {
     card.title = 'Abrir en una pestaña nueva';
 
     // La miniatura se resuelve de forma asíncrona; la tarjeta no espera la API del proveedor.
-    void ThumbnailService.resolveThumbnail(bookmark.url).then(result => {
-      if (result && thumbnail.isConnected) {
-        thumbnail.src = result;
+    void ThumbnailService.resolvePreview(bookmark.url).then(result => {
+      if (!preview.isConnected) return;
+      if (result.mode === 'iframe') {
+        const frame = document.createElement('iframe');
+        frame.className = 'bookmark-page-frame';
+        frame.src = result.src;
+        frame.loading = 'lazy';
+        frame.title = `Vista previa de ${bookmark.title}`;
+        frame.referrerPolicy = 'no-referrer';
+        frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
+        preview.replaceChildren(frame);
+      } else {
+        thumbnail.src = result.src;
         thumbnail.classList.remove('thumbnail-fallback');
       }
-    });
+    }).catch(() => { /* La miniatura conserva el favicon si no se puede resolver. */ });
 
     return card;
   }

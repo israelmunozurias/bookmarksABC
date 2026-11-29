@@ -74,3 +74,33 @@ La disponibilidad de miniaturas de plataformas externas depende de que su servic
 - La extensión no envía tus favoritos a ningún servidor propio.
 - La fecha disponible es `dateAdded`, proporcionada por Chrome.
 - Para añadir proveedores de video, amplía `ThumbnailService.ts` y agrega los dominios necesarios en `host_permissions` y en la política CSP de `manifest.json`.
+
+## Reglas personalizadas de vista previa (v1.2.0)
+
+En la barra lateral abre **Reglas de vista previa** para registrar sitios y definir cómo construir su vista previa. Las reglas se guardan localmente en `chrome.storage.local` bajo la clave `previewRules`; no se envían a ningún servidor.
+
+Cada regla contiene:
+
+- **Nombre:** identificador legible de la plataforma.
+- **URL original / patrón:** patrón que debe coincidir con el favorito. `*` representa cualquier secuencia de caracteres. Ejemplo: `https://www.youtube.com/watch*`.
+- **Plantilla de destino:** URL final del recurso o del reproductor embebido.
+- **Tipo:** `iframe` para mostrar la página/reproductor dentro de la tarjeta, o `image` para cargar una imagen directa.
+- **Habilitada:** permite pausar una regla sin eliminarla.
+
+Variables disponibles en la plantilla:
+
+- `{url}`, `{origin}`, `{hostname}`, `{pathname}`, `{search}`, `{hash}`
+- `{query:v}` obtiene el parámetro `v` de la cadena de consulta.
+- `{path:0}` obtiene el segmento de ruta indicado (índice desde cero).
+
+Ejemplos:
+
+| Plataforma | Patrón | Plantilla | Tipo |
+|---|---|---|---|
+| YouTube | `https://www.youtube.com/watch*` | `https://www.youtube.com/embed/{query:v}` | iframe |
+| Twitch (video) | `https://www.twitch.tv/videos/*` | `https://player.twitch.tv/?video={path:1}&parent=www.twitch.tv` | iframe |
+| Imagen genérica | `https://cdn.ejemplo.com/*` | `{url}` | image |
+
+Se crean reglas iniciales para YouTube, YouTube Shorts, enlaces `youtu.be`, Vimeo y Dailymotion. Si ninguna regla coincide, la tarjeta intenta mostrar la página original en un iframe. El favicon se mantiene como icono superpuesto.
+
+**Limitación del navegador:** algunos sitios impiden mostrarse dentro de iframes mediante `X-Frame-Options` o `Content-Security-Policy`; en esos casos Chrome no permite forzar la vista previa y se mostrará el aviso/bloqueo que emita el propio sitio. En modo `image`, la plantilla debe resolver a una URL de imagen accesible.
