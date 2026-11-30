@@ -41,6 +41,9 @@ let currentBookmarks: BookmarkItem[] = [];
 let folders: BookmarkFolder[] = [];
 let favoriteTypes: FavoriteGroup[] = [];
 let favoriteCategories: FavoriteGroup[] = [];
+let bookmarkTypeAssignments: Record<string, string> = {};
+let lastSavedFavoriteTypes = "";
+let lastSavedFavoriteCategories = "";
 let activeFolderId = "all";
 let activeFolderName = "Todos los favoritos";
 let activeGroupKind: FavoriteGroupKind = "type";
@@ -58,6 +61,8 @@ const notify = (message: string): void => {
 };
 
 const grid = new BookmarkGrid(gridElement, paginationElement, resultsLabel, {
+  getFavoriteTypes: () => favoriteTypes,
+  onTypeChange: (bookmark, typeId) => void changeBookmarkType(bookmark, typeId),
   onEdit: (bookmark) => openEditDialog(bookmark),
   onDelete: (bookmark) => void deleteBookmark(bookmark),
   onMove: (bookmark) => void openMoveDialog(bookmark),
@@ -69,14 +74,28 @@ function addFavoriteTypes(
   bookmarks: BookmarkItem[],
   groups: FavoriteGroup[],
 ): BookmarkItem[] {
-  return bookmarks.map((bookmark) => ({
-    ...bookmark,
-    favoriteType:
-      groups
+  return bookmarks.map((bookmark) => {
+    const hasManualAssignment = Object.prototype.hasOwnProperty.call(
+      bookmarkTypeAssignments,
+      bookmark.id,
+    );
+    const manuallyAssignedTypeId = bookmarkTypeAssignments[bookmark.id];
+    const manualType = groups.find(
+      (group) => group.id === manuallyAssignedTypeId,
+    );
+    const matchingGroups = groups
         .filter((group) => groupContainsUrl(group, bookmark.url))
-        .map((group) => group.name)
-        .join(", ") || undefined,
-  }));
+        .map((group) => group.name);
+    return {
+      ...bookmark,
+      favoriteTypeId: hasManualAssignment
+        ? manualType?.id
+        : groups.find((group) => groupContainsUrl(group, bookmark.url))?.id,
+      favoriteType: hasManualAssignment
+        ? manualType?.name
+        : matchingGroups.join(", ") || undefined,
+    };
+  });
 }
 
 function normalizeUrl(url: string): string {
@@ -135,9 +154,7 @@ function filterAndSort(): BookmarkItem[] {
         : matches.some(Boolean));
     const typeId = ($("#favorite-type-filter") as HTMLSelectElement).value;
     const categoryId = ($("#favorite-category-filter") as HTMLSelectElement).value;
-    const hasFavoriteType = favoriteTypes.some((group) =>
-      groupContainsUrl(group, bookmark.url),
-    );
+    const hasFavoriteType = Boolean(bookmark.favoriteTypeId);
     const hasFavoriteCategory = favoriteCategories.some((group) =>
       groupContainsUrl(group, bookmark.url),
     );
@@ -147,7 +164,13 @@ function filterAndSort(): BookmarkItem[] {
         : !typeId ||
           favoriteTypes.some(
             (group) =>
-              group.id === typeId && groupContainsUrl(group, bookmark.url),
+              group.id === typeId &&
+              (Object.prototype.hasOwnProperty.call(
+                bookmarkTypeAssignments,
+                bookmark.id,
+              )
+                ? bookmarkTypeAssignments[bookmark.id] === typeId
+                : groupContainsUrl(group, bookmark.url)),
           );
     const matchesCategory =
       categoryId === UNCATEGORIZED_FILTER
@@ -202,12 +225,12 @@ function safeDomain(url: string): string {
   }
 }
 
-function renderTopDomains(): void {
+function renderTopDomains(bookmarks: BookmarkItem[]): void {
   const container = $("#top-domains-list");
   container.replaceChildren();
 
   const counts = new Map<string, number>();
-  currentBookmarks.forEach((bookmark) => {
+  bookmarks.forEach((bookmark) => {
     const domain = safeDomain(bookmark.url).replace(/^www\./i, "");
     if (!domain) return;
     counts.set(domain, (counts.get(domain) ?? 0) + 1);
@@ -243,8 +266,9 @@ function renderTopDomains(): void {
 }
 
 function render(): void {
-  grid.render(filterAndSort());
-  renderTopDomains();
+  const bookmarks = filterAndSort();
+  grid.render(bookmarks);
+  renderTopDomains(bookmarks);
   $("#bookmark-total").textContent = `${allBookmarks.length} favoritos`;
 }
 
@@ -325,18 +349,45 @@ function renderFilterTags(): void {
   $("#clear-filters").hidden = filters.length === 0;
 }
 
+async function changeBookmarkType(
+  bookmark: BookmarkItem,
+  typeId: string,
+): Promise<void> {
+  const previous = bookmarkTypeAssignments;
+  const next = { ...previous };
+  next[bookmark.id] = typeId;
+
+  bookmarkTypeAssignments = next;
+  allBookmarks = addFavoriteTypes(allBookmarks, favoriteTypes);
+  currentBookmarks = addFavoriteTypes(currentBookmarks, favoriteTypes);
+  render();
+
+  try {
+    await FavoriteGroupService.saveBookmarkTypeAssignments(next);
+    notify(typeId ? "Tipo asignado al favorito." : "Tipo quitado del favorito.");
+  } catch (error) {
+    console.error(error);
+    bookmarkTypeAssignments = previous;
+    allBookmarks = addFavoriteTypes(allBookmarks, favoriteTypes);
+    currentBookmarks = addFavoriteTypes(currentBookmarks, favoriteTypes);
+    render();
+    notify("No se pudo guardar el tipo del favorito.");
+  }
+}
+
 async function refreshAll(): Promise<void> {
-  const [tree, bookmarks, types, categories] = await Promise.all([
-    BookmarkService.getTree(),
-    BookmarkService.getAll(),
+  const [snapshot, types, categories, assignments] = await Promise.all([
+    BookmarkService.getSnapshot(),
     FavoriteGroupService.getGroups("type"),
     FavoriteGroupService.getGroups("category"),
+    FavoriteGroupService.getBookmarkTypeAssignments(),
   ]);
 
-  folders = tree;
+  folders = snapshot.folders;
   favoriteTypes = types;
   favoriteCategories = categories;
-  allBookmarks = addFavoriteTypes(bookmarks, favoriteTypes);
+  bookmarkTypeAssignments = assignments;
+  allBookmarks = addFavoriteTypes(snapshot.bookmarks, favoriteTypes);
   renderGroupFilters();
   const sidebar = new FolderSidebar(sidebarElement, (id, name) => {
     void selectFolder(id, name);
@@ -628,7 +679,12 @@ async function showGroups(kind: FavoriteGroupKind): Promise<void> {
 }
 
 async function renderGroups(): Promise<void> {
-  const groups = await FavoriteGroupService.getGroups(activeGroupKind);
+  await renderGroupsWithData(
+    await FavoriteGroupService.getGroups(activeGroupKind),
+  );
+}
+
+async function renderGroupsWithData(groups: FavoriteGroup[]): Promise<void> {
   if (activeGroupKind === "type") favoriteTypes = groups;
   else favoriteCategories = groups;
   renderGroupFilters();
@@ -778,7 +834,8 @@ async function updateGroup(
   successMessage: string,
 ): Promise<void> {
   try {
-    const groups = await FavoriteGroupService.getGroups(activeGroupKind);
+    const groups =
+      activeGroupKind === "type" ? favoriteTypes : favoriteCategories;
     if (
       groups.some(
         (group) =>
@@ -805,13 +862,18 @@ async function saveGroups(
 ): Promise<boolean> {
   try {
     await FavoriteGroupService.saveGroups(activeGroupKind, groups);
-    if (activeGroupKind === "type") favoriteTypes = groups;
-    else favoriteCategories = groups;
+    if (activeGroupKind === "type") {
+      favoriteTypes = groups;
+      lastSavedFavoriteTypes = JSON.stringify(groups);
+    } else {
+      favoriteCategories = groups;
+      lastSavedFavoriteCategories = JSON.stringify(groups);
+    }
     allBookmarks = addFavoriteTypes(allBookmarks, favoriteTypes);
     currentBookmarks = addFavoriteTypes(currentBookmarks, favoriteTypes);
     renderGroupFilters();
     render();
-    await renderGroups();
+    await renderGroupsWithData(groups);
     notify(successMessage);
     return true;
   } catch (error) {
@@ -913,6 +975,91 @@ $("#clear-filters").addEventListener("click", () => {
   render();
 });
 
+$("#export-backup").addEventListener("click", async () => {
+  try {
+    const data = await chrome.storage.local.get(null);
+    const backup = {
+      format: "bookmark-manager-storage",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      data,
+    };
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(backup, null, 2)], {
+        type: "application/json",
+      }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `bookmark-manager-respaldo-${new Date()
+      .toISOString()
+      .slice(0, 10)}.json`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    notify("Respaldo exportado.");
+  } catch (error) {
+    console.error(error);
+    notify("No se pudo exportar el respaldo.");
+  }
+});
+
+$("#import-backup").addEventListener("click", () => {
+  ($("#backup-file") as HTMLInputElement).click();
+});
+
+$("#backup-file").addEventListener("change", async (event) => {
+  const input = event.currentTarget as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+
+  try {
+    const backup: unknown = JSON.parse(await file.text());
+    if (
+      typeof backup !== "object" ||
+      backup === null ||
+      !("format" in backup) ||
+      backup.format !== "bookmark-manager-storage" ||
+      !("version" in backup) ||
+      backup.version !== 1 ||
+      !("data" in backup) ||
+      typeof backup.data !== "object" ||
+      backup.data === null ||
+      Array.isArray(backup.data)
+    ) {
+      throw new Error("Formato de respaldo no válido.");
+    }
+
+    if (
+      !window.confirm(
+        "Importar este respaldo reemplazará todos los datos locales de Bookmark Manager. ¿Deseas continuar?",
+      )
+    ) {
+      return;
+    }
+
+    const previousData = await chrome.storage.local.get(null);
+    await chrome.storage.local.clear();
+    try {
+      await chrome.storage.local.set(backup.data);
+    } catch (restoreError) {
+      await chrome.storage.local.clear();
+      await chrome.storage.local.set(previousData);
+      throw restoreError;
+    }
+
+    notify("Respaldo restaurado. Recargando…");
+    window.setTimeout(() => window.location.reload(), 700);
+  } catch (error) {
+    console.error(error);
+    notify(
+      error instanceof SyntaxError
+        ? "El archivo no contiene un JSON válido."
+        : "No se pudo restaurar el respaldo.",
+    );
+  }
+});
+
 $("#refresh-button").addEventListener("click", () => {
   void refreshAll().then(() => notify("Favoritos actualizados."));
 });
@@ -1002,7 +1149,8 @@ $("#group-form").addEventListener("submit", async (event) => {
   const name = nameInput.value.trim();
   if (!name) return;
   try {
-    const groups = await FavoriteGroupService.getGroups(activeGroupKind);
+    const groups =
+      activeGroupKind === "type" ? favoriteTypes : favoriteCategories;
     if (groups.some((group) => group.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
       notify("Ya existe un grupo con ese nombre.");
       return;
@@ -1020,16 +1168,45 @@ $("#group-form").addEventListener("submit", async (event) => {
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local") {
+    if (changes.bookmarkFavoriteTypeAssignments) {
+      const assignments = changes.bookmarkFavoriteTypeAssignments.newValue;
+      bookmarkTypeAssignments =
+        assignments && typeof assignments === "object" && !Array.isArray(assignments)
+          ? assignments as Record<string, string>
+          : {};
+      allBookmarks = addFavoriteTypes(allBookmarks, favoriteTypes);
+      currentBookmarks = addFavoriteTypes(currentBookmarks, favoriteTypes);
+      render();
+    }
     if (changes.previewRules && !$("#rules-view").hidden) void renderRules();
     if (changes.favoriteTypes || changes.favoriteCategories) {
-      void refreshAll()
-        .then(() => {
-          if (!$("#groups-view").hidden) return renderGroups();
-        })
-        .catch((error) => {
-          console.error(error);
-          notify("No se pudieron sincronizar los tipos y categorías.");
-        });
+      void (async () => {
+        if (changes.favoriteTypes) {
+          if (JSON.stringify(changes.favoriteTypes.newValue ?? []) === lastSavedFavoriteTypes) {
+            lastSavedFavoriteTypes = "";
+          } else {
+          favoriteTypes = await FavoriteGroupService.getGroups("type");
+          allBookmarks = addFavoriteTypes(allBookmarks, favoriteTypes);
+          currentBookmarks = addFavoriteTypes(currentBookmarks, favoriteTypes);
+          }
+        }
+        if (changes.favoriteCategories) {
+          if (JSON.stringify(changes.favoriteCategories.newValue ?? []) !== lastSavedFavoriteCategories) {
+          favoriteCategories = await FavoriteGroupService.getGroups("category");
+          }
+          lastSavedFavoriteCategories = "";
+        }
+        renderGroupFilters();
+        render();
+        if (!$("#groups-view").hidden) {
+          await renderGroupsWithData(
+            activeGroupKind === "type" ? favoriteTypes : favoriteCategories,
+          );
+        }
+      })().catch((error) => {
+        console.error(error);
+        notify("No se pudieron sincronizar los tipos y categorías.");
+      });
     } else if (changes.previewRules) {
       void refreshAll();
     }

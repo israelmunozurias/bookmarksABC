@@ -1,8 +1,11 @@
 import { Modal } from 'bootstrap';
 import type { BookmarkItem } from '../types/bookmark.types';
 import { ThumbnailService } from '../services/ThumbnailService';
+import type { FavoriteGroup } from '../services/FavoriteGroupService';
 
 export interface BookmarkCardActions {
+  getFavoriteTypes: () => FavoriteGroup[];
+  onTypeChange: (bookmark: BookmarkItem, typeId: string) => void;
   onEdit: (bookmark: BookmarkItem) => void;
   onDelete: (bookmark: BookmarkItem) => void;
   onMove: (bookmark: BookmarkItem) => void;
@@ -52,6 +55,24 @@ export class BookmarkCard {
           year: 'numeric', month: 'short', day: 'numeric'
         })
       : 'Fecha no disponible';
+
+    const typeControl = document.createElement('label');
+    typeControl.className = 'bookmark-type-control';
+    const typeLabel = document.createElement('span');
+    typeLabel.textContent = 'Tipo';
+    const typeSelect = document.createElement('select');
+    typeSelect.className = 'form-select form-select-sm';
+    typeSelect.setAttribute('aria-label', `Asignar tipo a ${bookmark.title}`);
+    typeSelect.add(new Option('Sin tipo', ''));
+    actions.getFavoriteTypes().forEach(({ id, name }) => {
+      typeSelect.add(new Option(name, id));
+    });
+    typeSelect.value = bookmark.favoriteTypeId ?? '';
+    typeSelect.addEventListener('change', (event) => {
+      event.stopPropagation();
+      actions.onTypeChange(bookmark, typeSelect.value);
+    });
+    typeControl.append(typeLabel, typeSelect);
 
     const title = document.createElement('h2');
     title.className = 'bookmark-title';
@@ -124,7 +145,7 @@ export class BookmarkCard {
     const caido = this.actionButton('Caido', 'bi-archive', () => actions.onCaido(bookmark));
     actionsRow.append(edit, move, remove, caido);
 
-    body.append(date, title, folder, footer, details, actionsRow);
+    body.append(date, typeControl, title, folder, footer, details, actionsRow);
     card.append(imageWrap, body);
 
     card.addEventListener('click', event => {

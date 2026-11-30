@@ -217,6 +217,8 @@ body {
 
 .bookmark-card-body { padding: 12px 13px 10px; }
 .bookmark-date { margin-bottom: 6px; color: var(--muted); font-size: 10px; text-align: left; }
+.bookmark-type-control { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; color: var(--muted); font-size: 10px; }
+.bookmark-type-control select { min-width: 0; max-width: 190px; padding: 4px 26px 4px 8px; border-color: var(--border); background-color: var(--app-bg); color: var(--text); font-size: 10px; }
 .bookmark-title { display: -webkit-box; min-height: 36px; margin: 0 0 8px; overflow: hidden; color: var(--text); font-size: 13px; font-weight: 700; line-height: 1.4; text-align: right; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .bookmark-folder { display: flex; align-items: center; gap: 6px; margin-bottom: 9px; color: var(--muted); font-size: 10px; }
 .bookmark-folder span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

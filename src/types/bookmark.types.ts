@@ -6,6 +6,7 @@ export interface BookmarkItem {
   parentId?: string;
   folderName: string;
   type: 'video' | 'page';
+  favoriteTypeId?: string;
   favoriteType?: string;
   favicon: string;
   thumbnail: string;

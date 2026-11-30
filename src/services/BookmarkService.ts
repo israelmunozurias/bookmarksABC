@@ -4,6 +4,27 @@ import { ThumbnailService } from './ThumbnailService';
 type ChromeNode = chrome.bookmarks.BookmarkTreeNode;
 
 export class BookmarkService {
+  static async getSnapshot(): Promise<{ folders: BookmarkFolder[]; bookmarks: BookmarkItem[] }> {
+    const tree = await chrome.bookmarks.getTree();
+    const roots = tree[0]?.children ?? [];
+    const folders = roots
+      .filter(node => !node.url)
+      .map(node => this.mapFolder(node, node.title));
+
+    const bookmarks: BookmarkItem[] = [];
+    const visit = (node: ChromeNode, folderName: string): void => {
+      if (node.url) {
+        bookmarks.push(this.mapBookmark(node, folderName));
+        return;
+      }
+      const nextFolder = node.title || folderName;
+      node.children?.forEach(child => visit(child, nextFolder));
+    };
+    tree.forEach(root => visit(root, 'Favoritos'));
+
+    return { folders, bookmarks };
+  }
+
   static async getTree(): Promise<BookmarkFolder[]> {
     const tree = await chrome.bookmarks.getTree();
     return (tree[0]?.children ?? [])
