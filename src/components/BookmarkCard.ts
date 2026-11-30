@@ -10,6 +10,8 @@ export interface BookmarkCardActions {
   onDelete: (bookmark: BookmarkItem) => void;
   onMove: (bookmark: BookmarkItem) => void;
   onCaido: (bookmark: BookmarkItem) => void;
+  onOpen: (bookmark: BookmarkItem) => void;
+  isViewed: (bookmark: BookmarkItem) => boolean;
   onToast: (message: string) => void;
 }
 
@@ -37,6 +39,15 @@ export class BookmarkCard {
     favicon.alt = 'Favicon';
     favicon.title = 'Icono del sitio';
     favicon.onerror = () => favicon.remove();
+
+    if (actions.isViewed(bookmark)) {
+      const viewed = document.createElement('span');
+      viewed.className = 'bookmark-viewed-indicator';
+      viewed.title = 'Visto';
+      viewed.setAttribute('aria-label', 'Visto');
+      viewed.innerHTML = '<i class="bi bi-eye-fill" aria-hidden="true"></i>';
+      imageWrap.append(viewed);
+    }
 
     const type = document.createElement('span');
     type.className = `bookmark-type ${bookmark.type}`;
@@ -110,6 +121,11 @@ export class BookmarkCard {
     fullUrl.target = '_blank';
     fullUrl.rel = 'noopener noreferrer';
     fullUrl.textContent = bookmark.url;
+    fullUrl.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      actions.onOpen(bookmark);
+    });
 
     const copy = document.createElement('button');
     copy.className = 'btn btn-sm btn-outline-secondary mt-2';
@@ -151,7 +167,7 @@ export class BookmarkCard {
     card.addEventListener('click', event => {
       const target = event.target as HTMLElement;
       if (target.closest('button, a, input, select')) return;
-      void chrome.tabs.create({ url: bookmark.url });
+      actions.onOpen(bookmark);
     });
     card.title = 'Abrir en una pestaña nueva';
 

@@ -42,6 +42,8 @@ let folders: BookmarkFolder[] = [];
 let favoriteTypes: FavoriteGroup[] = [];
 let favoriteCategories: FavoriteGroup[] = [];
 let bookmarkTypeAssignments: Record<string, string> = {};
+let viewedBookmarkIds = new Set<string>();
+let hideViewedBookmarks = false;
 let lastSavedFavoriteTypes = "";
 let lastSavedFavoriteCategories = "";
 let activeFolderId = "all";
@@ -67,6 +69,8 @@ const grid = new BookmarkGrid(gridElement, paginationElement, resultsLabel, {
   onDelete: (bookmark) => void deleteBookmark(bookmark),
   onMove: (bookmark) => void openMoveDialog(bookmark),
   onCaido: (bookmark) => void moveBookmarkToCaidos(bookmark),
+  onOpen: (bookmark) => void openBookmark(bookmark),
+  isViewed: (bookmark) => viewedBookmarkIds.has(bookmark.id),
   onToast: notify,
 });
 
@@ -181,7 +185,12 @@ function filterAndSort(): BookmarkItem[] {
               group.id === categoryId &&
               groupContainsUrl(group, bookmark.url),
           );
-    return matchesText && matchesType && matchesCategory;
+    return (
+      matchesText &&
+      matchesType &&
+      matchesCategory &&
+      (!hideViewedBookmarks || !viewedBookmarkIds.has(bookmark.id))
+    );
   });
 
   return filtered.sort((a, b) => {
@@ -270,6 +279,27 @@ function render(): void {
   grid.render(bookmarks);
   renderTopDomains(bookmarks);
   $("#bookmark-total").textContent = `${allBookmarks.length} favoritos`;
+}
+
+async function openBookmark(bookmark: BookmarkItem): Promise<void> {
+  try {
+    await chrome.tabs.create({ url: bookmark.url });
+  } catch (error) {
+    console.error(error);
+    notify("No se pudo abrir el favorito.");
+    return;
+  }
+
+  viewedBookmarkIds.add(bookmark.id);
+  render();
+  try {
+    await chrome.storage.local.set({
+      viewedBookmarkIds: [...viewedBookmarkIds],
+    });
+  } catch (error) {
+    console.error(error);
+    notify("El favorito se abrió, pero no se pudo guardar como visto.");
+  }
 }
 
 function renderGroupFilters(): void {
@@ -939,6 +969,22 @@ $("#search-mode").addEventListener("change", (event) => {
 $("#favorite-type-filter").addEventListener("change", render);
 $("#favorite-category-filter").addEventListener("change", render);
 
+const hideViewedFilter = $("#hide-viewed-filter") as HTMLInputElement;
+hideViewedFilter.addEventListener("change", async () => {
+  const previous = hideViewedBookmarks;
+  hideViewedBookmarks = hideViewedFilter.checked;
+  render();
+  try {
+    await chrome.storage.local.set({ hideViewedBookmarks });
+  } catch (error) {
+    console.error(error);
+    hideViewedBookmarks = previous;
+    hideViewedFilter.checked = previous;
+    render();
+    notify("No se pudo guardar el filtro de favoritos vistos.");
+  }
+});
+
 $("#sort-field").addEventListener("change", (event) => {
   sortField = (event.currentTarget as HTMLSelectElement).value as SortField;
   render();
@@ -1168,6 +1214,20 @@ $("#group-form").addEventListener("submit", async (event) => {
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local") {
+    if (changes.viewedBookmarkIds) {
+      const ids = changes.viewedBookmarkIds.newValue;
+      viewedBookmarkIds = new Set(
+        Array.isArray(ids)
+          ? ids.filter((id): id is string => typeof id === "string")
+          : [],
+      );
+      render();
+    }
+    if (changes.hideViewedBookmarks) {
+      hideViewedBookmarks = changes.hideViewedBookmarks.newValue === true;
+      hideViewedFilter.checked = hideViewedBookmarks;
+      render();
+    }
     if (changes.bookmarkFavoriteTypeAssignments) {
       const assignments = changes.bookmarkFavoriteTypeAssignments.newValue;
       bookmarkTypeAssignments =
@@ -1222,6 +1282,18 @@ chrome.bookmarks.onImportEnded.addListener(scheduleRefresh);
 
 async function start(): Promise<void> {
   try {
+    const stored = await chrome.storage.local.get([
+      "viewedBookmarkIds",
+      "hideViewedBookmarks",
+    ]);
+    const storedViewedIds = stored.viewedBookmarkIds;
+    viewedBookmarkIds = new Set(
+      Array.isArray(storedViewedIds)
+        ? storedViewedIds.filter((id): id is string => typeof id === "string")
+        : [],
+    );
+    hideViewedBookmarks = stored.hideViewedBookmarks === true;
+    hideViewedFilter.checked = hideViewedBookmarks;
     await initializeTheme();
     await refreshAll();
   } catch (error) {

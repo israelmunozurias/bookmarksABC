@@ -174,6 +174,8 @@ body {
 .results-toolbar { display: flex; justify-content: space-between; align-items: center; margin: 5px 0 15px; }
 .results-label { color: var(--muted); font-size: 11px; }
 .results-controls { display: flex; align-items: center; gap: 12px; }
+.viewed-filter-control { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; white-space: nowrap; cursor: pointer; }
+.viewed-filter-control input { accent-color: var(--accent); }
 .grid-size-control { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; background: var(--card-bg); }
 .grid-size-button { display: grid; place-items: center; width: 30px; height: 28px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted); }
 .grid-size-button:hover { color: var(--text); background: var(--app-bg); }
@@ -214,6 +216,7 @@ body {
   box-shadow: 0 2px 8px rgba(0,0,0,.18);
 }
 .bookmark-type { position: absolute; right: 9px; bottom: 9px; max-width: calc(100% - 18px); overflow: hidden; padding: 4px 7px; border-radius: 5px; background: rgba(16, 20, 30, .72); color: white; font-size: 8px; font-weight: 800; letter-spacing: .6px; text-overflow: ellipsis; white-space: nowrap; }
+.bookmark-viewed-indicator { position: absolute; top: 10px; right: 10px; display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid rgba(255,255,255,.55); border-radius: 50%; background: rgba(16, 20, 30, .76); color: #fff; font-size: 14px; }
 
 .bookmark-card-body { padding: 12px 13px 10px; }
 .bookmark-date { margin-bottom: 6px; color: var(--muted); font-size: 10px; text-align: left; }

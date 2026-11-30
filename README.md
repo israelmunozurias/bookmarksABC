@@ -52,6 +52,7 @@ El servidor Vite sirve la interfaz para desarrollo, pero las APIs `chrome.bookma
 - Filtros por múltiples palabras con modos AND / OR.
 - Grupos de tipos y categorías de favorito, con listas de URLs propias.
 - Filtros simultáneos por texto, tipo y categoría.
+- Marca favoritos abiertos como vistos y permite ocultarlos con el filtro «Ocultar vistos».
 - Orden por fecha, nombre, URL, dominio, carpeta y tipo.
 - Paginación configurable.
 - Tema claro/oscuro persistente.
