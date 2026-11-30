@@ -48,25 +48,20 @@ El servidor Vite sirve la interfaz para desarrollo, pero las APIs `chrome.bookma
 - Barra lateral fija con carpetas y subcarpetas.
 - Navegación por carpetas; muestra favoritos de la carpeta y sus descendientes.
 - Favicon del sitio en la esquina superior izquierda de la miniatura.
-- Miniaturas estáticas de YouTube.
-- Miniaturas de Vimeo y Dailymotion mediante oEmbed.
-- Fallback al favicon cuando no se obtiene miniatura.
-- No utiliza iframes ni reproduce videos.
+- Vistas previas personalizadas en iframe a partir de reglas DOMINIO → EMBED.
 - Filtros por múltiples palabras con modos AND / OR.
+- Grupos de tipos y categorías de favorito, con listas de URLs propias.
+- Filtros simultáneos por texto, tipo y categoría.
 - Orden por fecha, nombre, URL, dominio, carpeta y tipo.
 - Paginación configurable.
 - Tema claro/oscuro persistente.
 - Edición, eliminación y movimiento de favoritos.
+- Acción para mover favoritos a la carpeta `Caidos` de la barra de favoritos.
 - Sincronización mediante eventos de Chrome Bookmarks API.
 
-## Plataformas de video
+## Reglas iniciales de vista previa
 
-Actualmente se reconocen:
-- YouTube / youtu.be
-- Vimeo
-- Dailymotion / dai.ly
-
-La disponibilidad de miniaturas de plataformas externas depende de que su servicio oEmbed responda y permita la consulta desde la extensión. Cuando no se obtiene una miniatura, se utiliza el favicon como alternativa.
+Se incluyen reglas compatibles con los formatos anteriores de YouTube, YouTube Shorts, enlaces `youtu.be`, Vimeo y Dailymotion. También es posible agregar reglas propias con el formato DOMINIO → EMBED.
 
 ## Notas
 
@@ -75,32 +70,10 @@ La disponibilidad de miniaturas de plataformas externas depende de que su servic
 - La fecha disponible es `dateAdded`, proporcionada por Chrome.
 - Para añadir proveedores de video, amplía `ThumbnailService.ts` y agrega los dominios necesarios en `host_permissions` y en la política CSP de `manifest.json`.
 
-## Reglas personalizadas de vista previa (v1.2.0)
+## Reglas, tipos y categorías de favoritos
 
-En la barra lateral abre **Reglas de vista previa** para registrar sitios y definir cómo construir su vista previa. Las reglas se guardan localmente en `chrome.storage.local` bajo la clave `previewRules`; no se envían a ningún servidor.
+Las reglas de vista previa se guardan en `chrome.storage.local` bajo `previewRules`. Cada regla conserva el nombre, DOMINIO, EMBED y estado habilitado. Al coincidir el texto DOMINIO con la URL del favorito, se reemplaza por EMBED y se conserva el resto de la URL; el resultado se muestra en un iframe. Si no coincide ninguna regla, se intenta mostrar la URL original. Las reglas antiguas basadas en patrones y plantillas siguen siendo compatibles.
 
-Cada regla contiene:
+Los **Tipos de favorito** y las **Categorías de favorito** permiten crear grupos propios (por ejemplo, VIDEO, PÁGINA, BÚSQUEDA, ARTISTA, CARROS o TECNOLOGÍAS) y agregar manualmente las URLs asociadas. Se muestran en tablas y se guardan en `chrome.storage.local` como `favoriteTypes` y `favoriteCategories`. Los filtros muestran solo los nombres de grupo y usan sus URLs asociadas para filtrar. También permiten filtrar favoritos `NO REGISTRADOS` y `SIN CATEGORÍA`. Las URLs se comparan en formato normalizado; el tipo asignado aparece en la tarjeta y, si no hay tipo, se muestra `NO REGISTRADO`.
 
-- **Nombre:** identificador legible de la plataforma.
-- **URL original / patrón:** patrón que debe coincidir con el favorito. `*` representa cualquier secuencia de caracteres. Ejemplo: `https://www.youtube.com/watch*`.
-- **Plantilla de destino:** URL final del recurso o del reproductor embebido.
-- **Tipo:** `iframe` para mostrar la página/reproductor dentro de la tarjeta, o `image` para cargar una imagen directa.
-- **Habilitada:** permite pausar una regla sin eliminarla.
-
-Variables disponibles en la plantilla:
-
-- `{url}`, `{origin}`, `{hostname}`, `{pathname}`, `{search}`, `{hash}`
-- `{query:v}` obtiene el parámetro `v` de la cadena de consulta.
-- `{path:0}` obtiene el segmento de ruta indicado (índice desde cero).
-
-Ejemplos:
-
-| Plataforma | Patrón | Plantilla | Tipo |
-|---|---|---|---|
-| YouTube | `https://www.youtube.com/watch*` | `https://www.youtube.com/embed/{query:v}` | iframe |
-| Twitch (video) | `https://www.twitch.tv/videos/*` | `https://player.twitch.tv/?video={path:1}&parent=www.twitch.tv` | iframe |
-| Imagen genérica | `https://cdn.ejemplo.com/*` | `{url}` | image |
-
-Se crean reglas iniciales para YouTube, YouTube Shorts, enlaces `youtu.be`, Vimeo y Dailymotion. Si ninguna regla coincide, la tarjeta intenta mostrar la página original en un iframe. El favicon se mantiene como icono superpuesto.
-
-**Limitación del navegador:** algunos sitios impiden mostrarse dentro de iframes mediante `X-Frame-Options` o `Content-Security-Policy`; en esos casos Chrome no permite forzar la vista previa y se mostrará el aviso/bloqueo que emita el propio sitio. En modo `image`, la plantilla debe resolver a una URL de imagen accesible.
+Algunos sitios bloquean la inserción en iframes mediante `X-Frame-Options` o `Content-Security-Policy`; la extensión no puede anular esas restricciones.

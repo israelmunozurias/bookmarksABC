@@ -3,9 +3,11 @@ export type PreviewMode = 'image' | 'iframe';
 export interface PreviewRule {
   id: string;
   name: string;
-  pattern: string;
-  template: string;
-  mode: PreviewMode;
+  domain?: string;
+  embed?: string;
+  pattern?: string;
+  template?: string;
+  mode?: PreviewMode;
   enabled: boolean;
 }
 
@@ -37,7 +39,13 @@ export class ThumbnailService {
   }
 
   static matchRule(url: string, rules: PreviewRule[]): PreviewRule | undefined {
-    return rules.find(rule => rule.enabled && this.matchesPattern(url, rule.pattern));
+    const normalizedUrl = url.toLocaleLowerCase();
+    return rules.find(rule =>
+      rule.enabled &&
+      Boolean(rule.domain && normalizedUrl.includes(rule.domain.toLocaleLowerCase()))
+    ) ?? rules.find(rule =>
+      rule.enabled && Boolean(rule.pattern && this.matchesPattern(url, rule.pattern))
+    );
   }
 
   static buildTemplate(sourceUrl: string, template: string): string {
@@ -65,12 +73,28 @@ export class ThumbnailService {
     const rule = this.matchRule(url, rules);
     if (!rule) return { mode: 'iframe', src: url, matched: false };
     try {
-      const src = this.buildTemplate(url, rule.template);
+      let src: string;
+      let mode: PreviewMode;
+      if (rule.pattern && rule.template) {
+        src = this.buildTemplate(url, rule.template);
+        mode = rule.mode ?? 'iframe';
+      } else if (rule.domain && rule.embed) {
+        src = this.replaceDomain(url, rule.domain, rule.embed);
+        mode = 'iframe';
+      } else {
+        return { mode: 'iframe', src: url, matched: false };
+      }
       new URL(src);
-      return { mode: rule.mode, src, matched: true };
+      return { mode, src, matched: true };
     } catch {
       return { mode: 'iframe', src: url, matched: false };
     }
+  }
+
+  private static replaceDomain(url: string, domain: string, embed: string): string {
+    const index = url.toLocaleLowerCase().indexOf(domain.toLocaleLowerCase());
+    if (index < 0) throw new Error('El dominio no está presente en la URL');
+    return `${url.slice(0, index)}${embed}${url.slice(index + domain.length)}`;
   }
 
   private static matchesPattern(url: string, pattern: string): boolean {

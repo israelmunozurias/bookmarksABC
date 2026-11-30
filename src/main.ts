@@ -10,6 +10,11 @@ import {
   ThumbnailService,
   type PreviewRule,
 } from "./services/ThumbnailService";
+import {
+  FavoriteGroupService,
+  type FavoriteGroup,
+  type FavoriteGroupKind,
+} from "./services/FavoriteGroupService";
 import type {
   BookmarkFolder,
   BookmarkItem,
@@ -34,8 +39,13 @@ const toast = Toast.getOrCreateInstance(toastElement, { delay: 2600 });
 let allBookmarks: BookmarkItem[] = [];
 let currentBookmarks: BookmarkItem[] = [];
 let folders: BookmarkFolder[] = [];
+let favoriteTypes: FavoriteGroup[] = [];
+let favoriteCategories: FavoriteGroup[] = [];
 let activeFolderId = "all";
 let activeFolderName = "Todos los favoritos";
+let activeGroupKind: FavoriteGroupKind = "type";
+const UNREGISTERED_TYPE_FILTER = "__unregistered_type__";
+const UNCATEGORIZED_FILTER = "__uncategorized__";
 let filters: string[] = [];
 let searchMode: SearchMode = "AND";
 let sortField: SortField = "dateAdded";
@@ -51,8 +61,39 @@ const grid = new BookmarkGrid(gridElement, paginationElement, resultsLabel, {
   onEdit: (bookmark) => openEditDialog(bookmark),
   onDelete: (bookmark) => void deleteBookmark(bookmark),
   onMove: (bookmark) => void openMoveDialog(bookmark),
+  onCaido: (bookmark) => void moveBookmarkToCaidos(bookmark),
   onToast: notify,
 });
+
+function addFavoriteTypes(
+  bookmarks: BookmarkItem[],
+  groups: FavoriteGroup[],
+): BookmarkItem[] {
+  return bookmarks.map((bookmark) => ({
+    ...bookmark,
+    favoriteType:
+      groups
+        .filter((group) => groupContainsUrl(group, bookmark.url))
+        .map((group) => group.name)
+        .join(", ") || undefined,
+  }));
+}
+
+function normalizeUrl(url: string): string {
+  const trimmed = url.trim();
+  try {
+    return new URL(trimmed).href;
+  } catch {
+    return trimmed;
+  }
+}
+
+function groupContainsUrl(group: FavoriteGroup, url: string): boolean {
+  const normalizedUrl = normalizeUrl(url);
+  return group.urls.some(
+    (registeredUrl) => normalizedUrl.includes(normalizeUrl(registeredUrl)),
+  );
+}
 
 function flattenFolders(items: BookmarkFolder[]): BookmarkItem[] {
   const result: BookmarkItem[] = [];
@@ -66,8 +107,6 @@ function flattenFolders(items: BookmarkFolder[]): BookmarkItem[] {
 
 function filterAndSort(): BookmarkItem[] {
   const filtered = currentBookmarks.filter((bookmark) => {
-    if (filters.length === 0) return true;
-
     let domain = "";
     try {
       domain = new URL(bookmark.url).hostname;
@@ -81,6 +120,7 @@ function filterAndSort(): BookmarkItem[] {
       domain,
       bookmark.folderName,
       bookmark.type,
+      bookmark.favoriteType ?? "",
     ]
       .join(" ")
       .toLocaleLowerCase();
@@ -88,9 +128,37 @@ function filterAndSort(): BookmarkItem[] {
     const matches = filters.map((term) =>
       haystack.includes(term.toLocaleLowerCase()),
     );
-    return searchMode === "AND"
-      ? matches.every(Boolean)
-      : matches.some(Boolean);
+    const matchesText =
+      filters.length === 0 ||
+      (searchMode === "AND"
+        ? matches.every(Boolean)
+        : matches.some(Boolean));
+    const typeId = ($("#favorite-type-filter") as HTMLSelectElement).value;
+    const categoryId = ($("#favorite-category-filter") as HTMLSelectElement).value;
+    const hasFavoriteType = favoriteTypes.some((group) =>
+      groupContainsUrl(group, bookmark.url),
+    );
+    const hasFavoriteCategory = favoriteCategories.some((group) =>
+      groupContainsUrl(group, bookmark.url),
+    );
+    const matchesType =
+      typeId === UNREGISTERED_TYPE_FILTER
+        ? !hasFavoriteType
+        : !typeId ||
+          favoriteTypes.some(
+            (group) =>
+              group.id === typeId && groupContainsUrl(group, bookmark.url),
+          );
+    const matchesCategory =
+      categoryId === UNCATEGORIZED_FILTER
+        ? !hasFavoriteCategory
+        : !categoryId ||
+          favoriteCategories.some(
+            (group) =>
+              group.id === categoryId &&
+              groupContainsUrl(group, bookmark.url),
+          );
+    return matchesText && matchesType && matchesCategory;
   });
 
   return filtered.sort((a, b) => {
@@ -134,9 +202,100 @@ function safeDomain(url: string): string {
   }
 }
 
+function renderTopDomains(): void {
+  const container = $("#top-domains-list");
+  container.replaceChildren();
+
+  const counts = new Map<string, number>();
+  currentBookmarks.forEach((bookmark) => {
+    const domain = safeDomain(bookmark.url).replace(/^www\./i, "");
+    if (!domain) return;
+    counts.set(domain, (counts.get(domain) ?? 0) + 1);
+  });
+
+  const topDomains = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "es"))
+    .slice(0, 10);
+
+  if (topDomains.length === 0) {
+    const empty = document.createElement("span");
+    empty.className = "top-domains-empty";
+    empty.textContent = "No hay dominios disponibles";
+    container.append(empty);
+    return;
+  }
+
+  topDomains.forEach(([domain, count]) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "domain-chip";
+    button.title = `Filtrar por ${domain}`;
+    button.innerHTML = `<span class="domain-name">${domain}</span><span class="domain-count">${count} ${count === 1 ? "favorito" : "favoritos"}</span>`;
+    button.addEventListener("click", () => {
+      if (!filters.some((term) => term.toLocaleLowerCase() === domain.toLocaleLowerCase())) {
+        filters.push(domain);
+      }
+      renderFilterTags();
+      render();
+    });
+    container.append(button);
+  });
+}
+
 function render(): void {
   grid.render(filterAndSort());
+  renderTopDomains();
   $("#bookmark-total").textContent = `${allBookmarks.length} favoritos`;
+}
+
+function renderGroupFilters(): void {
+  const typeSelect = $("#favorite-type-filter") as HTMLSelectElement;
+  const categorySelect = $("#favorite-category-filter") as HTMLSelectElement;
+  const selectedType = typeSelect.value;
+  const selectedCategory = categorySelect.value;
+
+  const fill = (
+    select: HTMLSelectElement,
+    groups: FavoriteGroup[],
+    placeholder: string,
+    unassignedLabel: string,
+    unassignedValue: string,
+    selected: string,
+  ): void => {
+    select.replaceChildren(new Option(placeholder, ""));
+    const unassignedOption = document.createElement("option");
+    unassignedOption.value = unassignedValue;
+    unassignedOption.textContent = unassignedLabel;
+    select.add(unassignedOption);
+    groups.forEach(({ id, name }) => {
+      const option = document.createElement("option");
+      option.value = id;
+      option.textContent = name;
+      select.add(option);
+    });
+    select.value =
+      selected === unassignedValue ||
+      groups.some((group) => group.id === selected)
+        ? selected
+        : "";
+  };
+
+  fill(
+    typeSelect,
+    favoriteTypes,
+    "Todos los tipos",
+    "NO REGISTRADO",
+    UNREGISTERED_TYPE_FILTER,
+    selectedType,
+  );
+  fill(
+    categorySelect,
+    favoriteCategories,
+    "Todas las categorías",
+    "SIN CATEGORÍA",
+    UNCATEGORIZED_FILTER,
+    selectedCategory,
+  );
 }
 
 function renderFilterTags(): void {
@@ -167,13 +326,18 @@ function renderFilterTags(): void {
 }
 
 async function refreshAll(): Promise<void> {
-  const [tree, bookmarks] = await Promise.all([
+  const [tree, bookmarks, types, categories] = await Promise.all([
     BookmarkService.getTree(),
     BookmarkService.getAll(),
+    FavoriteGroupService.getGroups("type"),
+    FavoriteGroupService.getGroups("category"),
   ]);
 
   folders = tree;
-  allBookmarks = bookmarks;
+  favoriteTypes = types;
+  favoriteCategories = categories;
+  allBookmarks = addFavoriteTypes(bookmarks, favoriteTypes);
+  renderGroupFilters();
   const sidebar = new FolderSidebar(sidebarElement, (id, name) => {
     void selectFolder(id, name);
   });
@@ -183,8 +347,10 @@ async function refreshAll(): Promise<void> {
     currentBookmarks = allBookmarks;
   } else {
     try {
-      currentBookmarks =
-        await BookmarkService.getFolderContents(activeFolderId);
+      currentBookmarks = addFavoriteTypes(
+        await BookmarkService.getFolderContents(activeFolderId),
+        favoriteTypes,
+      );
     } catch {
       activeFolderId = "all";
       activeFolderName = "Todos los favoritos";
@@ -201,7 +367,12 @@ async function selectFolder(id: string, name: string): Promise<void> {
   activeFolderName = name;
   $("#current-folder").textContent = name;
   currentBookmarks =
-    id === "all" ? allBookmarks : await BookmarkService.getFolderContents(id);
+    id === "all"
+      ? allBookmarks
+      : addFavoriteTypes(
+          await BookmarkService.getFolderContents(id),
+          favoriteTypes,
+        );
   render();
 }
 
@@ -276,6 +447,21 @@ async function deleteBookmark(bookmark: BookmarkItem): Promise<void> {
   }
 }
 
+async function moveBookmarkToCaidos(bookmark: BookmarkItem): Promise<void> {
+  try {
+    const moved = await BookmarkService.moveToFallen(bookmark.id);
+    if (!moved) {
+      notify("Este favorito ya está en la carpeta Caidos.");
+      return;
+    }
+    notify(`«${bookmark.title}» se movió a Caidos.`);
+    scheduleRefresh();
+  } catch (error) {
+    console.error(error);
+    notify("No se pudo mover el favorito a la carpeta Caidos.");
+  }
+}
+
 async function openMoveDialog(bookmark: BookmarkItem): Promise<void> {
   const targets = await BookmarkService.getFolderTargets();
   const modal = createModal(`
@@ -323,32 +509,28 @@ async function openMoveDialog(bookmark: BookmarkItem): Promise<void> {
 
 async function renderRules(): Promise<void> {
   const rules = await ThumbnailService.getRules();
-  const list = $("#rules-list");
+  const list = $<HTMLTableSectionElement>("#rules-list");
   list.replaceChildren();
   $("#rules-count").textContent = `${rules.length} reglas`;
   if (!rules.length) {
-    const empty = document.createElement("div");
-    empty.className = "empty-state";
-    empty.innerHTML =
-      '<i class="bi bi-sliders"></i><h3>Aún no hay reglas</h3><p>Agrega una regla para convertir URLs de plataformas en imágenes o reproductores embebidos.</p>';
-    list.append(empty);
+    const row = list.insertRow();
+    const cell = row.insertCell();
+    cell.colSpan = 5;
+    cell.className = "text-center text-muted py-4";
+    cell.textContent = "Aún no hay reglas registradas.";
     return;
   }
 
   rules.forEach((rule) => {
-    const item = document.createElement("article");
-    item.className = "rule-item";
-    const info = document.createElement("div");
-    const name = document.createElement("div");
-    name.className = "rule-item-title";
-    name.textContent = `${rule.name} · ${rule.enabled ? "Activa" : "Desactivada"}`;
-    const pattern = document.createElement("div");
-    pattern.className = "rule-item-meta";
-    pattern.textContent = `Coincide: ${rule.pattern}`;
-    const template = document.createElement("div");
-    template.className = "rule-item-meta";
-    template.textContent = `Destino (${rule.mode}): ${rule.template}`;
-    info.append(name, pattern, template);
+    const row = list.insertRow();
+    const name = row.insertCell();
+    name.textContent = rule.name;
+    const domain = row.insertCell();
+    domain.textContent = rule.domain ?? rule.pattern ?? "";
+    const embed = row.insertCell();
+    embed.textContent = rule.embed ?? rule.template ?? "";
+    const status = row.insertCell();
+    status.textContent = rule.enabled ? "Activa" : "Desactivada";
 
     const actions = document.createElement("div");
     actions.className = "rule-item-actions";
@@ -381,17 +563,15 @@ async function renderRules(): Promise<void> {
       notify("Regla eliminada.");
     });
     actions.append(edit, toggle, remove);
-    item.append(info, actions);
-    list.append(item);
+    row.insertCell().append(actions);
   });
 }
 
 function fillRuleForm(rule: PreviewRule): void {
   ($("#rule-id") as HTMLInputElement).value = rule.id;
   ($("#rule-name") as HTMLInputElement).value = rule.name;
-  ($("#rule-pattern") as HTMLInputElement).value = rule.pattern;
-  ($("#rule-template") as HTMLInputElement).value = rule.template;
-  ($("#rule-mode") as HTMLSelectElement).value = rule.mode;
+  ($("#rule-domain") as HTMLInputElement).value = rule.domain ?? rule.pattern ?? "";
+  ($("#rule-embed") as HTMLInputElement).value = rule.embed ?? rule.template ?? "";
   ($("#rule-enabled") as HTMLInputElement).checked = rule.enabled;
   $("#cancel-rule-edit").hidden = false;
   const submit = $("#rule-form").querySelector<HTMLButtonElement>(
@@ -414,14 +594,231 @@ function resetRuleForm(): void {
 }
 
 function showLibrary(): void {
-  $("#rules-view").hidden = true;
-  $("#library-view").hidden = false;
+  const views = {
+    library: $("#library-view"),
+    rules: $("#rules-view"),
+    groups: $("#groups-view"),
+  };
+  views.library.hidden = false;
+  views.rules.hidden = true;
+  views.groups.hidden = true;
 }
 
 async function showRules(): Promise<void> {
   $("#library-view").hidden = true;
+  $("#groups-view").hidden = true;
   $("#rules-view").hidden = false;
   await renderRules();
+}
+
+async function showGroups(kind: FavoriteGroupKind): Promise<void> {
+  activeGroupKind = kind;
+  $("#library-view").hidden = true;
+  $("#rules-view").hidden = true;
+  $("#groups-view").hidden = false;
+  $("#groups-title").textContent =
+    kind === "type" ? "Tipos de favorito" : "Categorías de favorito";
+  $("#groups-subtitle").textContent =
+    kind === "type"
+      ? "Organiza favoritos por tipo y añade las URLs que pertenecen a cada tipo."
+      : "Organiza favoritos por categoría y añade las URLs que pertenecen a cada categoría.";
+  ($("#group-name") as HTMLInputElement).placeholder =
+    kind === "type" ? "Ej. VIDEO, PÁGINA, BÚSQUEDA" : "Ej. ARTISTA, CARROS, TECNOLOGÍAS";
+  await renderGroups();
+}
+
+async function renderGroups(): Promise<void> {
+  const groups = await FavoriteGroupService.getGroups(activeGroupKind);
+  if (activeGroupKind === "type") favoriteTypes = groups;
+  else favoriteCategories = groups;
+  renderGroupFilters();
+
+  const list = $("#groups-list");
+  list.replaceChildren();
+  const responsive = document.createElement("div");
+  responsive.className = "table-responsive";
+  const table = document.createElement("table");
+  table.className = "table groups-table align-middle";
+  const head = table.createTHead();
+  const header = head.insertRow();
+  ["Nombre", "URLs registradas", "Agregar URL", "Acciones"].forEach((label) => {
+    const cell = document.createElement("th");
+    cell.scope = "col";
+    cell.textContent = label;
+    header.append(cell);
+  });
+  const body = table.createTBody();
+
+  if (!groups.length) {
+    const row = body.insertRow();
+    const cell = row.insertCell();
+    cell.colSpan = 4;
+    cell.className = "text-center text-muted py-4";
+    cell.textContent = "Aún no hay grupos. Agrega uno y después registra sus URLs.";
+    responsive.append(table);
+    list.append(responsive);
+    return;
+  }
+
+  groups.forEach((group) => {
+    const row = body.insertRow();
+    const nameCell = row.insertCell();
+    const renameForm = document.createElement("form");
+    renameForm.className = "favorite-group-form";
+    const nameInput = document.createElement("input");
+    nameInput.className = "form-control form-control-sm";
+    nameInput.value = group.name;
+    nameInput.required = true;
+    nameInput.maxLength = 100;
+    nameInput.setAttribute("aria-label", `Nombre de ${group.name}`);
+    const renameButton = document.createElement("button");
+    renameButton.className = "btn btn-sm btn-outline-primary";
+    renameButton.type = "submit";
+    renameButton.textContent = "Guardar";
+    renameForm.append(nameInput, renameButton);
+    nameCell.append(renameForm);
+    renameForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const name = nameInput.value.trim();
+      if (!name) return;
+      void updateGroup(group.id, { ...group, name }, "Nombre actualizado.");
+    });
+
+    const urlCell = row.insertCell();
+    const urls = document.createElement("ul");
+    urls.className = "favorite-url-list";
+    group.urls.forEach((url) => {
+      const item = document.createElement("li");
+      const link = document.createElement("a");
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = url;
+      const removeUrl = document.createElement("button");
+      removeUrl.className = "btn btn-sm btn-outline-danger";
+      removeUrl.type = "button";
+      removeUrl.setAttribute("aria-label", `Quitar ${url} de ${group.name}`);
+      removeUrl.innerHTML = '<i class="bi bi-x-lg"></i>';
+      removeUrl.addEventListener("click", () => {
+        void updateGroup(
+          group.id,
+          { ...group, urls: group.urls.filter((itemUrl) => itemUrl !== url) },
+          "URL eliminada.",
+        );
+      });
+      item.append(link, removeUrl);
+      urls.append(item);
+    });
+    if (!group.urls.length) {
+      const empty = document.createElement("li");
+      empty.className = "text-muted";
+      empty.textContent = "Sin URLs";
+      urls.append(empty);
+    }
+    urlCell.append(urls);
+
+    const addUrlCell = row.insertCell();
+    const urlForm = document.createElement("form");
+    urlForm.className = "favorite-group-form";
+    const urlInput = document.createElement("input");
+    urlInput.className = "form-control form-control-sm";
+    urlInput.type = "url";
+    urlInput.required = true;
+    urlInput.placeholder = "https://ejemplo.com/";
+    urlInput.setAttribute("aria-label", `Agregar URL a ${group.name}`);
+    const addUrl = document.createElement("button");
+    addUrl.className = "btn btn-sm btn-primary";
+    addUrl.type = "submit";
+    addUrl.textContent = "Agregar URL";
+    urlForm.append(urlInput, addUrl);
+    addUrlCell.append(urlForm);
+    urlForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const url = urlInput.value.trim();
+      try {
+        const parsed = new URL(url);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          throw new Error("Solo se admiten URLs HTTP o HTTPS");
+        }
+      } catch {
+        notify("Ingresa una URL válida que comience con http:// o https://.");
+        return;
+      }
+      if (groupContainsUrl(group, url)) {
+        notify("Esa URL ya está en el grupo.");
+        return;
+      }
+      void updateGroup(
+        group.id,
+        { ...group, urls: [...group.urls, normalizeUrl(url)] },
+        "URL agregada.",
+      );
+    });
+
+    const actionsCell = row.insertCell();
+    const deleteGroup = document.createElement("button");
+    deleteGroup.className = "btn btn-sm btn-outline-danger";
+    deleteGroup.type = "button";
+    deleteGroup.textContent = "Eliminar grupo";
+    deleteGroup.setAttribute("aria-label", `Eliminar grupo ${group.name}`);
+    deleteGroup.addEventListener("click", () => {
+      if (!window.confirm(`¿Eliminar el grupo «${group.name}» y sus URLs?`)) return;
+      void saveGroups(groups.filter((item) => item.id !== group.id), "Grupo eliminado.");
+    });
+    actionsCell.append(deleteGroup);
+  });
+
+  responsive.append(table);
+  list.append(responsive);
+}
+
+async function updateGroup(
+  id: string,
+  updated: FavoriteGroup,
+  successMessage: string,
+): Promise<void> {
+  try {
+    const groups = await FavoriteGroupService.getGroups(activeGroupKind);
+    if (
+      groups.some(
+        (group) =>
+          group.id !== id &&
+          group.name.toLocaleLowerCase() === updated.name.toLocaleLowerCase(),
+      )
+    ) {
+      notify("Ya existe un grupo con ese nombre.");
+      return;
+    }
+    await saveGroups(
+      groups.map((group) => (group.id === id ? updated : group)),
+      successMessage,
+    );
+  } catch (error) {
+    console.error(error);
+    notify("No se pudieron guardar los cambios del grupo.");
+  }
+}
+
+async function saveGroups(
+  groups: FavoriteGroup[],
+  successMessage: string,
+): Promise<boolean> {
+  try {
+    await FavoriteGroupService.saveGroups(activeGroupKind, groups);
+    if (activeGroupKind === "type") favoriteTypes = groups;
+    else favoriteCategories = groups;
+    allBookmarks = addFavoriteTypes(allBookmarks, favoriteTypes);
+    currentBookmarks = addFavoriteTypes(currentBookmarks, favoriteTypes);
+    renderGroupFilters();
+    render();
+    await renderGroups();
+    notify(successMessage);
+    return true;
+  } catch (error) {
+    console.error(error);
+    notify("No se pudieron guardar los cambios del grupo.");
+    return false;
+  }
 }
 
 function createModal(content: string): HTMLElement {
@@ -477,6 +874,9 @@ $("#search-mode").addEventListener("change", (event) => {
   render();
 });
 
+$("#favorite-type-filter").addEventListener("change", render);
+$("#favorite-category-filter").addEventListener("change", render);
+
 $("#sort-field").addEventListener("change", (event) => {
   sortField = (event.currentTarget as HTMLSelectElement).value as SortField;
   render();
@@ -495,6 +895,18 @@ $("#page-size").addEventListener("change", (event) => {
   grid.setPageSize(Number((event.currentTarget as HTMLSelectElement).value));
 });
 
+function setGridSize(size: "small" | "medium" | "large"): void {
+  grid.setGridSize(size);
+  document.querySelectorAll(".grid-size-button").forEach((button) => {
+    button.classList.toggle("active", button.id === `grid-size-${size}`);
+  });
+  void chrome.storage.local.set({ gridSize: size });
+}
+
+$("#grid-size-small").addEventListener("click", () => setGridSize("small"));
+$("#grid-size-medium").addEventListener("click", () => setGridSize("medium"));
+$("#grid-size-large").addEventListener("click", () => setGridSize("large"));
+
 $("#clear-filters").addEventListener("click", () => {
   filters = [];
   renderFilterTags();
@@ -506,7 +918,7 @@ $("#refresh-button").addEventListener("click", () => {
 });
 
 async function initializeTheme(): Promise<void> {
-  const stored = await chrome.storage.local.get("theme");
+  const stored = await chrome.storage.local.get(["theme", "gridSize"]);
   const theme =
     stored.theme ??
     (window.matchMedia("(prefers-color-scheme: dark)").matches
@@ -515,6 +927,11 @@ async function initializeTheme(): Promise<void> {
   if (typeof theme === "string") {
     document.documentElement.dataset.theme = theme;
   }
+  const gridSize =
+    stored.gridSize === "small" || stored.gridSize === "large"
+      ? stored.gridSize
+      : "medium";
+  setGridSize(gridSize);
 }
 
 function updateThemeButton(theme: string): void {
@@ -535,27 +952,35 @@ $("#theme-toggle").addEventListener("click", async () => {
 $("#open-rules").addEventListener("click", () => {
   void showRules();
 });
+$("#open-library").addEventListener("click", showLibrary);
+$("#open-types").addEventListener("click", () => {
+  void showGroups("type");
+});
+$("#open-categories").addEventListener("click", () => {
+  void showGroups("category");
+});
 $("#back-library").addEventListener("click", showLibrary);
+$("#back-groups-library").addEventListener("click", showLibrary);
 $("#cancel-rule-edit").addEventListener("click", resetRuleForm);
 $("#rule-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const id = ($("#rule-id") as HTMLInputElement).value || crypto.randomUUID();
   const name = ($("#rule-name") as HTMLInputElement).value.trim();
-  const pattern = ($("#rule-pattern") as HTMLInputElement).value.trim();
-  const template = ($("#rule-template") as HTMLInputElement).value.trim();
-  const mode = ($("#rule-mode") as HTMLSelectElement)
-    .value as PreviewRule["mode"];
+  const domain = ($("#rule-domain") as HTMLInputElement).value.trim();
+  const embed = ($("#rule-embed") as HTMLInputElement).value.trim();
   const enabled = ($("#rule-enabled") as HTMLInputElement).checked;
-  if (!name || !pattern || !template || !/^https?:\/\//i.test(template)) {
-    notify(
-      "Completa los campos. La plantilla debe comenzar con http:// o https://",
-    );
+  if (!name || !domain || !embed) {
+    notify("Completa el nombre, DOMINIO y EMBED.");
     return;
   }
   try {
     const rules = await ThumbnailService.getRules();
-    const next: PreviewRule = { id, name, pattern, template, mode, enabled };
-    const exists = rules.some((rule) => rule.id === id);
+    const existing = rules.find((rule) => rule.id === id);
+    const next: PreviewRule =
+      existing?.pattern === domain && existing.template === embed
+        ? { ...existing, name, enabled }
+        : { id, name, domain, embed, enabled };
+    const exists = Boolean(existing);
     await ThumbnailService.saveRules(
       exists
         ? rules.map((rule) => (rule.id === id ? next : rule))
@@ -571,10 +996,43 @@ $("#rule-form").addEventListener("submit", async (event) => {
   }
 });
 
+$("#group-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const nameInput = $("#group-name") as HTMLInputElement;
+  const name = nameInput.value.trim();
+  if (!name) return;
+  try {
+    const groups = await FavoriteGroupService.getGroups(activeGroupKind);
+    if (groups.some((group) => group.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
+      notify("Ya existe un grupo con ese nombre.");
+      return;
+    }
+    const saved = await saveGroups(
+      [...groups, { id: crypto.randomUUID(), name, urls: [] }],
+      "Grupo agregado.",
+    );
+    if (saved) ($("#group-form") as HTMLFormElement).reset();
+  } catch (error) {
+    console.error(error);
+    notify("No se pudo agregar el grupo.");
+  }
+});
+
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes.previewRules) {
-    if (!$("#rules-view").hidden) void renderRules();
-    void refreshAll();
+  if (area === "local") {
+    if (changes.previewRules && !$("#rules-view").hidden) void renderRules();
+    if (changes.favoriteTypes || changes.favoriteCategories) {
+      void refreshAll()
+        .then(() => {
+          if (!$("#groups-view").hidden) return renderGroups();
+        })
+        .catch((error) => {
+          console.error(error);
+          notify("No se pudieron sincronizar los tipos y categorías.");
+        });
+    } else if (changes.previewRules) {
+      void refreshAll();
+    }
   }
 });
 

@@ -104,6 +104,32 @@ export class BookmarkService {
     await chrome.bookmarks.move(id, { parentId });
   }
 
+  static async moveToFallen(id: string): Promise<boolean> {
+    const [bookmark] = await chrome.bookmarks.get(id);
+    if (!bookmark) throw new Error(`No se encontró el favorito ${id}`);
+
+    const tree = await chrome.bookmarks.getTree();
+    const rootFolders = tree[0]?.children ?? [];
+    const bookmarksBar =
+      rootFolders.find(node => this.isBookmarksBar(node.title)) ??
+      rootFolders.find(node => node.id === '1') ??
+      rootFolders[0];
+    if (!bookmarksBar || bookmarksBar.url) {
+      throw new Error('No se encontró la barra de favoritos de Chrome');
+    }
+
+    const fallenFolder = (bookmarksBar.children ?? []).find(
+      node => !node.url && this.normalizeFolderName(node.title) === 'caidos'
+    ) ?? await chrome.bookmarks.create({
+      parentId: bookmarksBar.id,
+      title: 'Caidos'
+    });
+
+    if (bookmark.parentId === fallenFolder.id) return false;
+    await chrome.bookmarks.move(id, { parentId: fallenFolder.id });
+    return true;
+  }
+
   static async getFolderTargets(): Promise<Array<{ id: string; title: string }>> {
     const tree = await chrome.bookmarks.getTree();
     const result: Array<{ id: string; title: string }> = [];
@@ -116,5 +142,15 @@ export class BookmarkService {
     };
     tree.forEach(node => visit(node, ''));
     return result;
+  }
+
+  private static isBookmarksBar(title: string): boolean {
+    const normalized = this.normalizeFolderName(title);
+    return (normalized.includes('bookmark') || normalized.includes('marcador') || normalized.includes('favorit'))
+      && (normalized.includes('bar') || normalized.includes('barra'));
+  }
+
+  private static normalizeFolderName(title: string): string {
+    return title.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
   }
 }

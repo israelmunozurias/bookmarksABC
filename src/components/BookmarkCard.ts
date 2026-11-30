@@ -6,6 +6,7 @@ export interface BookmarkCardActions {
   onEdit: (bookmark: BookmarkItem) => void;
   onDelete: (bookmark: BookmarkItem) => void;
   onMove: (bookmark: BookmarkItem) => void;
+  onCaido: (bookmark: BookmarkItem) => void;
   onToast: (message: string) => void;
 }
 
@@ -36,7 +37,7 @@ export class BookmarkCard {
 
     const type = document.createElement('span');
     type.className = `bookmark-type ${bookmark.type}`;
-    type.textContent = bookmark.type === 'video' ? 'VIDEO' : 'PÁGINA';
+    type.textContent = bookmark.favoriteType || 'NO REGISTRADO';
 
     preview.append(thumbnail);
     imageWrap.append(preview, favicon, type);
@@ -120,7 +121,8 @@ export class BookmarkCard {
     const edit = this.actionButton('Editar', 'bi-pencil', () => actions.onEdit(bookmark));
     const move = this.actionButton('Mover', 'bi-folder-symlink', () => actions.onMove(bookmark));
     const remove = this.actionButton('Eliminar', 'bi-trash', () => actions.onDelete(bookmark));
-    actionsRow.append(edit, move, remove);
+    const caido = this.actionButton('Caido', 'bi-archive', () => actions.onCaido(bookmark));
+    actionsRow.append(edit, move, remove, caido);
 
     body.append(date, title, folder, footer, details, actionsRow);
     card.append(imageWrap, body);

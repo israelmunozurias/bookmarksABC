@@ -28,6 +28,11 @@ export class BookmarkGrid {
     this.render(this.bookmarks);
   }
 
+  setGridSize(size: 'small' | 'medium' | 'large'): void {
+    this.grid.classList.remove('grid-size-small', 'grid-size-medium', 'grid-size-large');
+    this.grid.classList.add(`grid-size-${size}`);
+  }
+
   render(bookmarks: BookmarkItem[], resetPage = false): void {
     this.bookmarks = bookmarks;
     if (resetPage) this.page = 1;
