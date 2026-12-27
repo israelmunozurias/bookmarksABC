@@ -19,8 +19,6 @@ import {
   IconButton,
   Pagination,
   SelectChangeEvent,
-  Breadcrumbs,
-  Link,
   Menu,
   ListItemIcon,
   ListItemText,
@@ -35,8 +33,10 @@ import {
   Folder,
   FolderOpen,
   Home,
+  ChevronRight,
 } from '@mui/icons-material';
 import BookmarkCard from './BookmarkCard';
+import FolderCard from './FolderCard';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import {
   fetchTreeAndBookmarks,
@@ -47,6 +47,11 @@ import {
   setPageSize,
 } from '../store/bookmarkSlice';
 import { ViewMode, SortOption } from '../types/bookmark';
+
+interface SubFolder {
+  id: string;
+  title: string;
+}
 
 const BookmarkView: React.FC = () => {
   const dispatch = useAppDispatch();
@@ -83,16 +88,6 @@ const BookmarkView: React.FC = () => {
     }, 1000);
   };
 
-  const handleFolderChange = (folderId: string) => {
-    dispatch(navigateToFolder(folderId));
-  };
-
-  const handleBreadcrumbClick = (folderId: string) => {
-    if (folderId !== currentFolderId) {
-      dispatch(navigateToFolder(folderId));
-    }
-  };
-
   const handleSortChange = (e: SelectChangeEvent) => {
     setSortOption(e.target.value as SortOption);
   };
@@ -104,6 +99,33 @@ const BookmarkView: React.FC = () => {
   const handlePageSizeChange = (e: SelectChangeEvent) => {
     dispatch(setPageSize(Number(e.target.value)));
   };
+
+  // Buscar un nodo por ID en el árbol
+  const findNodeById = (
+    nodes: chrome.bookmarks.BookmarkTreeNode[],
+    targetId: string
+  ): chrome.bookmarks.BookmarkTreeNode | null => {
+    for (const node of nodes) {
+      if (node.id === targetId) return node;
+      if (node.children) {
+        const found = findNodeById(node.children, targetId);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+
+  // Obtener subcarpetas de la carpeta actual
+  const currentSubFolders = useMemo((): SubFolder[] => {
+    const node = findNodeById(rawTree, currentFolderId);
+    if (!node || !node.children) return [];
+    return node.children
+      .filter((child) => !child.url)
+      .map((child) => ({
+        id: child.id,
+        title: child.title || 'Sin nombre',
+      }));
+  }, [rawTree, currentFolderId]);
 
   // Filter and sort bookmarks
   const filteredBookmarks = useMemo(() => {
@@ -168,6 +190,12 @@ const BookmarkView: React.FC = () => {
     return items;
   }, [rawTree]);
 
+  // Ir a la barra de favoritos (raíz)
+  const goToRoot = () => {
+    const barId = rawTree[0]?.children?.[0]?.id;
+    if (barId) dispatch(navigateToFolder(barId));
+  };
+
   return (
     <Box sx={{ p: 2, minHeight: '100vh', backgroundColor: '#f5f5f5' }}>
       {/* Header */}
@@ -175,43 +203,17 @@ const BookmarkView: React.FC = () => {
         <Typography variant="h4" gutterBottom sx={{ fontWeight: 700, color: '#1a237e' }}>
           📑 Bookmark Manager ABC
         </Typography>
-
-        {/* Breadcrumbs */}
-        <Breadcrumbs aria-label="breadcrumb" sx={{ mb: 1 }}>
-          {breadcrumbs.map((crumb, index) => (
-            <Link
-              key={crumb.id}
-              component="button"
-              underline="hover"
-              color="inherit"
-              onClick={() => handleBreadcrumbClick(crumb.id)}
-              sx={{
-                display: 'flex',
-                alignItems: 'center',
-                cursor: 'pointer',
-                '&:hover': { color: 'primary.main' },
-                fontWeight: index === breadcrumbs.length - 1 ? 600 : 400,
-              }}
-            >
-              {index === 0
-                ? <Home sx={{ mr: 0.5, fontSize: 18 }} />
-                : <FolderOpen sx={{ mr: 0.5, fontSize: 18 }} />}
-              {crumb.title}
-            </Link>
-          ))}
-        </Breadcrumbs>
-
         <Typography variant="body2" color="text.secondary">
           {filteredBookmarks.length} favoritos en esta carpeta
         </Typography>
       </Box>
 
-      {/* Toolbar */}
+      {/* Toolbar / Filtros */}
       <Paper
         elevation={1}
         sx={{
           p: 2,
-          mb: 3,
+          mb: 2,
           borderRadius: 2,
           display: 'flex',
           flexDirection: 'column',
@@ -289,7 +291,68 @@ const BookmarkView: React.FC = () => {
         </Box>
       </Paper>
 
-      {/* Folder selection menu */}
+      {/* ═══════ RUTA COMPLETA - DEBAJO DE LOS FILTROS ═══════ */}
+      {/* Clic navega directamente a la carpeta */}
+      <Paper
+        elevation={0}
+        sx={{
+          p: 1.5,
+          mb: 3,
+          backgroundColor: '#e8eaf6',
+          border: '1px solid #c5cae9',
+          borderRadius: 2,
+          display: 'flex',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 0.5,
+        }}
+      >
+        {/* Ícono raíz */}
+        <IconButton size="small" onClick={goToRoot} sx={{ p: 0.3, mr: 0.5 }}>
+          <Home sx={{ fontSize: 18, color: '#283593' }} />
+        </IconButton>
+
+        {/* Path segments */}
+        {breadcrumbs.map((crumb, index) => (
+          <React.Fragment key={crumb.id}>
+            <ChevronRight sx={{ fontSize: 16, color: '#9fa8da' }} />
+            {
+              index === breadcrumbs.length - 1 ? (
+                <Chip
+                  icon={<FolderOpen />}
+                  label={crumb.title}
+                  size="small"
+                  sx={{
+                    fontWeight: 700,
+                    backgroundColor: '#3f51b5',
+                    color: 'white',
+                    '& .MuiChip-icon': { color: 'white' },
+                  }}
+                />
+              ) : (
+                <Chip
+                  icon={<Folder />}
+                  label={crumb.title}
+                  size="small"
+                  onClick={() => dispatch(navigateToFolder(crumb.id))}
+                  sx={{
+                    cursor: 'pointer',
+                    backgroundColor: 'transparent',
+                    color: '#283593',
+                    fontWeight: 500,
+                    '& .MuiChip-icon': { color: '#5c6bc0' },
+                    '&:hover': {
+                      backgroundColor: '#c5cae9',
+                    },
+                  }}
+                />
+              )
+            }
+          </React.Fragment>
+        ))}
+      </Paper>
+
+      {/* Menú general de carpetas (botón carpeta en filtros) */}
       <Menu
         anchorEl={folderMenuAnchor}
         open={Boolean(folderMenuAnchor)}
@@ -299,7 +362,7 @@ const BookmarkView: React.FC = () => {
           <MenuItem
             key={item.id}
             onClick={() => {
-              handleFolderChange(item.id);
+              dispatch(navigateToFolder(item.id));
               setFolderMenuAnchor(null);
             }}
             sx={{ pl: 2 + item.level * 2 }}
@@ -333,7 +396,19 @@ const BookmarkView: React.FC = () => {
       {!loading && !error && (
         <>
           <Grid container spacing={2}>
-            {paginatedBookmarks.length === 0 ? (
+            {/* Carpetas primero */}
+            {currentSubFolders.map((folder) => (
+              <Grid item xs={12} sm={6} md={4} lg={3} key={folder.id}>
+                <FolderCard
+                  folderId={folder.id}
+                  folderName={folder.title}
+                  onNavigate={(id) => dispatch(navigateToFolder(id))}
+                />
+              </Grid>
+            ))}
+
+            {/* Luego los bookmarks */}
+            {paginatedBookmarks.length === 0 && currentSubFolders.length === 0 ? (
               <Grid item xs={12}>
                 <Box sx={{ textAlign: 'center', py: 4 }}>
                   <Typography variant="h6" color="text.secondary">

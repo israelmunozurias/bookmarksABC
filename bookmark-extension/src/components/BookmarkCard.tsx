@@ -53,7 +53,7 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
   const dispatch = useAppDispatch();
   const { categories } = useAppSelector((state) => state.bookmarks);
 
-  const [urlExpanded, setUrlExpanded] = useState(false);
+
   const [showSnackbar, setShowSnackbar] = useState(false);
   const [snackbarMessage, setSnackbarMessage] = useState('');
   const [showCategoryDialog, setShowCategoryDialog] = useState(false);
@@ -112,6 +112,7 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
 
   const formatDate = (dateString: string) => {
     const date = new Date(dateString);
+    if (isNaN(date.getTime())) return 'Fecha desconocida';
     return date.toLocaleDateString('es-ES', {
       year: 'numeric',
       month: 'short',
@@ -211,13 +212,13 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
             {bookmark.title}
           </Typography>
 
-          {/* URL with expand/collapse */}
+          {/* URL with expand/collapse - clic abre en nueva pestaña */}
           <Box sx={{ mb: 1.5 }}>
-            <Tooltip title={urlExpanded ? 'Clic para contraer' : 'Clic para expandir'}>
+            <Tooltip title="Clic para abrir en nueva pestaña">
               <Typography
                 variant="caption"
                 color="primary"
-                onClick={() => setUrlExpanded(!urlExpanded)}
+                onClick={() => chrome.tabs.create({ url: bookmark.url })}
                 sx={{
                   cursor: 'pointer',
                   wordBreak: 'break-all',
@@ -227,7 +228,7 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
                   },
                 }}
               >
-                {urlExpanded ? bookmark.url : truncateUrl(bookmark.url)}
+                {truncateUrl(bookmark.url)}
               </Typography>
             </Tooltip>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
@@ -242,25 +243,7 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
             </Box>
           </Box>
 
-          {/* Folder path */}
-          <Box sx={{ mb: 1.5 }}>
-            <Tooltip title={bookmark.folderName || 'Barra de favoritos'}>
-              <Chip
-                icon={<FolderOpen />}
-                label={bookmark.folderName || 'Barra de favoritos'}
-                size="small"
-                variant="outlined"
-                sx={{
-                  maxWidth: '100%',
-                  '& .MuiChip-label': {
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  },
-                }}
-              />
-            </Tooltip>
-          </Box>
+
 
           {/* Date */}
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
