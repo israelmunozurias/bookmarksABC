@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Card,
   CardContent,
@@ -22,7 +22,6 @@ import {
 } from '@mui/material';
 import {
   Visibility,
-  VisibilityOff,
   ContentCopy,
   Edit,
   DriveFileMove,
@@ -34,9 +33,9 @@ import {
 } from '@mui/icons-material';
 import { Bookmark } from '../types/bookmark';
 import { truncateUrl, getSortedCategories } from '../utils/bookmarkUtils';
+import { getEmbed, EmbedResult } from '../utils/embedUtils';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import {
-  toggleViewed,
   addCategoryToBookmark,
   removeCategoryFromBookmark,
   deleteBookmark,
@@ -60,6 +59,15 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
   const [showMoveDialog, setShowMoveDialog] = useState(false);
   const [showEditDialog, setShowEditDialog] = useState(false);
   const [editTitle, setEditTitle] = useState(bookmark.title);
+  const [embedData, setEmbedData] = useState<EmbedResult | null>(null);
+
+  useEffect(() => {
+    getEmbed(bookmark.url).then((data) => {
+      if (data.embed || data.thumbnail) {
+        setEmbedData(data);
+      }
+    });
+  }, [bookmark.url]);
 
   const handleCopyUrl = async () => {
     try {
@@ -73,7 +81,10 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
   };
 
   const handleToggleViewed = () => {
-    dispatch(toggleViewed(bookmark.id));
+    // Solo marcar como visto, no hacer toggle
+    if (!bookmark.isViewed) {
+      dispatch(updateBookmark({ ...bookmark, isViewed: true }));
+    }
   };
 
   const handleDelete = () => {
@@ -133,35 +144,26 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
           transition: 'all 0.3s ease',
         }}
       >
-        {/* Eye icon - viewed indicator */}
-        <Tooltip title={bookmark.isViewed ? 'Ya visto' : 'No visto'}>
-          <Box
-            sx={{
-              position: 'absolute',
-              top: 8,
-              left: 8,
-              cursor: 'pointer',
-              zIndex: 1,
-            }}
-            onClick={handleToggleViewed}
-          >
-            {bookmark.isViewed ? (
+        {/* Eye icon - solo mostrar si YA fue visto */}
+        {bookmark.isViewed && (
+          <Tooltip title="Ya abierto">
+            <Box
+              sx={{
+                position: 'absolute',
+                top: 8,
+                left: 8,
+                zIndex: 1,
+              }}
+            >
               <Visibility
                 sx={{
                   fontSize: 20,
                   color: '#4caf50',
                 }}
               />
-            ) : (
-              <VisibilityOff
-                sx={{
-                  fontSize: 20,
-                  color: theme.palette.text.disabled,
-                }}
-              />
-            )}
-          </Box>
-        </Tooltip>
+            </Box>
+          </Tooltip>
+        )}
 
         {/* Favicon - top right */}
         <Tooltip title={bookmark.url}>
@@ -218,7 +220,13 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
               <Typography
                 variant="caption"
                 color="primary"
-                onClick={() => chrome.tabs.create({ url: bookmark.url })}
+                onClick={() => {
+                  chrome.tabs.create({ url: bookmark.url });
+                  // Marcar como visto al abrir
+                  if (!bookmark.isViewed) {
+                    handleToggleViewed();
+                  }
+                }}
                 sx={{
                   cursor: 'pointer',
                   wordBreak: 'break-all',
@@ -243,72 +251,185 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
             </Box>
           </Box>
 
-
-
-          {/* Date */}
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
-            📅 {formatDate(bookmark.dateAdded)}
-          </Typography>
-
-          {/* Favorite type */}
-          <Chip
-            label={bookmark.favoriteType === 'auto' ? '⚡ Automático' : '✋ Manual'}
-            size="small"
-            sx={{
-              mb: 1.5,
-              backgroundColor: bookmark.favoriteType === 'auto'
-                ? alpha(theme.palette.info.main, 0.1)
-                : alpha(theme.palette.success.main, 0.1),
-              color: bookmark.favoriteType === 'auto'
-                ? theme.palette.info.main
-                : theme.palette.success.main,
-              border: `1px solid ${
-                bookmark.favoriteType === 'auto'
-                  ? theme.palette.info.main
-                  : theme.palette.success.main
-              }`,
-            }}
-          />
-
-          {/* Categories */}
-          <Box sx={{ mb: 2 }}>
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, alignItems: 'center' }}>
-              {bookmark.categories.map((cat) => {
-                const category = categories.find((c) => c.name === cat);
-                return (
-                  <Chip
-                    key={cat}
-                    label={cat}
-                    size="small"
-                    onDelete={() => handleRemoveCategory(cat)}
-                    sx={{
-                      backgroundColor: category?.color || theme.palette.grey[300],
-                      color: 'white',
-                      fontWeight: 500,
-                      fontSize: '0.7rem',
-                      '&:hover': {
-                        backgroundColor: alpha(category?.color || theme.palette.grey[300], 0.8),
-                      },
+          {/* Miniatura / Embed */}
+          {embedData && (
+            <Box sx={{ mb: 1.5 }}>
+              {/* Miniatura visible solo si NO hay embed */}
+              {embedData.thumbnail && !embedData.embed && (
+                <Box
+                  onClick={() => window.open(embedData.url, '_blank')}
+                  sx={{
+                    position: 'relative',
+                    width: '100%',
+                    height: 160,
+                    borderRadius: 1,
+                    overflow: 'hidden',
+                    cursor: 'pointer',
+                    backgroundColor: '#1a1a1a',
+                    '&:hover .play-overlay': { opacity: 1 },
+                  }}
+                >
+                  <img
+                    src={embedData.thumbnail}
+                    alt={bookmark.title}
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'cover',
+                      objectPosition: 'top center',
+                    }}
+                    onError={(e) => {
+                      (e.target as HTMLImageElement).parentElement!.style.display = 'none';
                     }}
                   />
-                );
-              })}
-              <Tooltip title="Agregar categoría">
+                  {/* Play overlay */}
+                  <Box
+                    className="play-overlay"
+                    sx={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      height: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      backgroundColor: 'rgba(0,0,0,0.3)',
+                      opacity: 0,
+                      transition: 'opacity 0.2s ease',
+                    }}
+                  >
+                    <Box
+                      sx={{
+                        width: 40,
+                        height: 40,
+                        borderRadius: '50%',
+                        backgroundColor: 'rgba(0,0,0,0.7)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Typography sx={{ color: 'white', fontSize: 18, ml: 0.5 }}>▶</Typography>
+                    </Box>
+                  </Box>
+                </Box>
+              )}
+
+              {/* Embed reproductor - siempre visible si hay embed */}
+              {embedData.embed && (
+                <Box sx={{ mt: 1 }}>
+                  <Box
+                    sx={{
+                      position: 'relative',
+                      width: '100%',
+                      paddingBottom: '56.25%',
+                      borderRadius: 1,
+                      overflow: 'hidden',
+                      backgroundColor: '#000',
+                    }}
+                  >
+                    {embedData.embed.match(/\.(mp4|webm|ogg|mov)/i) ? (
+                      <video
+                        src={embedData.embed}
+                        controls
+                        style={{
+                          position: 'absolute',
+                          top: 0,
+                          left: 0,
+                          width: '100%',
+                          height: '100%',
+                        }}
+                      />
+                    ) : (
+                      <iframe
+                        src={embedData.embed}
+                        style={{
+                          position: 'absolute',
+                          top: 0,
+                          left: 0,
+                          width: '100%',
+                          height: '100%',
+                          border: 'none',
+                        }}
+                        allowFullScreen
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      />
+                    )}
+                  </Box>
+                </Box>
+              )}
+
+              {/* Indicador para páginas sin embed */}
+              {embedData.thumbnail && !embedData.embed && (
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+                  🌐 Clic en la imagen para abrir el sitio
+                </Typography>
+              )}
+            </Box>
+          )}
+
+          {/* Fila: Fecha + Tipo + Categorías + Agregar */}
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, alignItems: 'center', mb: 1 }}>
+            <Typography variant="caption" color="text.secondary">
+              📅 {formatDate(bookmark.dateAdded)}
+            </Typography>
+            <Chip
+              label={bookmark.favoriteType === 'auto' ? '⚡ Auto' : '✋ Manual'}
+              size="small"
+              sx={{
+                fontSize: '0.65rem',
+                height: 22,
+                backgroundColor: bookmark.favoriteType === 'auto'
+                  ? alpha(theme.palette.info.main, 0.1)
+                  : alpha(theme.palette.success.main, 0.1),
+                color: bookmark.favoriteType === 'auto'
+                  ? theme.palette.info.main
+                  : theme.palette.success.main,
+                border: `1px solid ${
+                  bookmark.favoriteType === 'auto'
+                    ? theme.palette.info.main
+                    : theme.palette.success.main
+                }`,
+              }}
+            />
+            {bookmark.categories.map((cat) => {
+              const category = categories.find((c) => c.name === cat);
+              return (
                 <Chip
-                  icon={<AddIcon />}
-                  label="Agregar"
+                  key={cat}
+                  label={cat}
                   size="small"
-                  variant="outlined"
-                  onClick={() => setShowCategoryDialog(true)}
+                  onDelete={() => handleRemoveCategory(cat)}
                   sx={{
-                    fontSize: '0.7rem',
+                    backgroundColor: category?.color || theme.palette.grey[300],
+                    color: 'white',
+                    fontWeight: 500,
+                    fontSize: '0.65rem',
+                    height: 22,
                     '&:hover': {
-                      backgroundColor: alpha(theme.palette.primary.main, 0.1),
+                      backgroundColor: alpha(category?.color || theme.palette.grey[300], 0.8),
                     },
                   }}
                 />
-              </Tooltip>
-            </Box>
+              );
+            })}
+            <Tooltip title="Agregar categoría">
+              <Chip
+                icon={<AddIcon />}
+                label="+"
+                size="small"
+                variant="outlined"
+                onClick={() => setShowCategoryDialog(true)}
+                sx={{
+                  fontSize: '0.65rem',
+                  height: 22,
+                  '&:hover': {
+                    backgroundColor: alpha(theme.palette.primary.main, 0.1),
+                  },
+                }}
+              />
+            </Tooltip>
           </Box>
 
           {/* Action buttons */}
