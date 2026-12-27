@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Card,
   CardContent,
@@ -33,6 +33,7 @@ import {
 } from '@mui/icons-material';
 import { Bookmark } from '../types/bookmark';
 import { truncateUrl, getSortedCategories } from '../utils/bookmarkUtils';
+import { getThumbnailData } from '../utils/thumbnailUtils';
 
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import {
@@ -59,6 +60,8 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
   const [showMoveDialog, setShowMoveDialog] = useState(false);
   const [showEditDialog, setShowEditDialog] = useState(false);
   const [editTitle, setEditTitle] = useState(bookmark.title);
+  const thumbData = useMemo(() => getThumbnailData(bookmark.url), [bookmark.url]);
+
   const handleCopyUrl = async () => {
     try {
       await navigator.clipboard.writeText(bookmark.url);
@@ -240,6 +243,105 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
               </Typography>
             </Box>
           </Box>
+
+          {/* Miniatura o Embed */}
+          {thumbData.type === 'embed' && thumbData.embedUrl && (
+            <Box sx={{ mb: 1.5 }}>
+              <Box
+                sx={{
+                  position: 'relative',
+                  width: '100%',
+                  paddingBottom: '56.25%',
+                  borderRadius: 1,
+                  overflow: 'hidden',
+                  backgroundColor: '#000',
+                }}
+              >
+                {thumbData.embedUrl.match(/\.(mp4|webm|ogg)/i) ? (
+                  <video
+                    src={thumbData.embedUrl}
+                    controls
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      height: '100%',
+                    }}
+                  />
+                ) : (
+                  <iframe
+                    src={thumbData.embedUrl}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      width: '100%',
+                      height: '100%',
+                      border: 'none',
+                    }}
+                    allowFullScreen
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  />
+                )}
+              </Box>
+            </Box>
+          )}
+          {/* Imagen thumbnail (ej: pornmedium) */}
+          {thumbData.type === 'image' && thumbData.imageUrl && (
+            <Box sx={{ mb: 1.5 }}>
+              <Box
+                onClick={() => window.open(bookmark.url, '_blank')}
+                sx={{
+                  position: 'relative',
+                  width: '100%',
+                  height: 200,
+                  borderRadius: 1,
+                  overflow: 'hidden',
+                  cursor: 'pointer',
+                  backgroundColor: '#000',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  '&:hover .img-overlay': { opacity: 1 },
+                }}
+              >
+                <img
+                  src={thumbData.imageUrl}
+                  alt={bookmark.title}
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'contain',
+                    objectPosition: 'center center',
+                  }}
+                  onError={(e) => {
+                    (e.target as HTMLImageElement).parentElement!.style.display = 'none';
+                  }}
+                />
+                <Box
+                  className="img-overlay"
+                  sx={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    width: '100%',
+                    height: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: 'rgba(0,0,0,0.3)',
+                    opacity: 0,
+                    transition: 'opacity 0.2s ease',
+                  }}
+                >
+                  <Typography sx={{ color: 'white', fontSize: 12, fontWeight: 600 }}>
+                    Clic para abrir
+                  </Typography>
+                </Box>
+              </Box>
+            </Box>
+          )}
 
           {/* Fila: Fecha + Tipo + Categorías + Agregar */}
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, alignItems: 'center', mb: 1 }}>

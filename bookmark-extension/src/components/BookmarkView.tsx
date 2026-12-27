@@ -49,7 +49,7 @@ import {
   setCurrentPage,
   setPageSize,
 } from '../store/bookmarkSlice';
-import { ViewMode, SortOption } from '../types/bookmark';
+import { ViewMode, SortOption, Bookmark } from '../types/bookmark';
 
 interface SubFolder {
   id: string;
@@ -132,9 +132,52 @@ const BookmarkView: React.FC = () => {
       }));
   }, [rawTree, currentFolderId]);
 
+  // Obtener TODOS los bookmarks de la carpeta actual + subcarpetas anidadas
+  const folderBookmarks = useMemo((): Bookmark[] => {
+    const node = findNodeById(rawTree, currentFolderId);
+    if (!node) return bookmarks;
+
+    const result: Bookmark[] = [];
+    const collectBookmarks = (childNodes: chrome.bookmarks.BookmarkTreeNode[]) => {
+      for (const child of childNodes) {
+        if (child.url) {
+          // Es un bookmark
+          result.push({
+            id: child.id,
+            title: child.title || '',
+            url: child.url,
+            folderId: child.parentId || '',
+            folderPath: node.title || '',
+            folderName: node.title || '',
+            dateAdded: child.dateAdded ? new Date(child.dateAdded * 1000).toISOString() : '',
+            isViewed: false,
+            faviconUrl: '',
+            categories: [],
+            favoriteType: 'manual' as const,
+            isDead: false,
+          });
+        } else if (child.children) {
+          // Es una subcarpeta, recursar
+          collectBookmarks(child.children);
+        }
+      }
+    };
+
+    if (node.children) {
+      collectBookmarks(node.children);
+    }
+
+    // Si result está vacío, usar bookmarks del slice como fallback
+    return result.length > 0 ? result : bookmarks;
+  }, [rawTree, currentFolderId, bookmarks]);
+
   // Filter and sort bookmarks
   const filteredBookmarks = useMemo(() => {
-    const filtered = bookmarks.filter((bookmark) => {
+    // Si hay búsqueda o dominio seleccionado, incluir anidados
+    // Si no, solo mostrar los de la carpeta actual
+    const hasSearch = searchQuery.trim().length > 0;
+    const source = (hasSearch || selectedDomain) ? folderBookmarks : bookmarks;
+    const filtered = source.filter((bookmark) => {
       const matchesSearch =
         bookmark.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
         bookmark.url.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -172,7 +215,7 @@ const BookmarkView: React.FC = () => {
     });
 
     return filtered;
-  }, [bookmarks, searchQuery, sortOption, selectedDomain]);
+  }, [folderBookmarks, searchQuery, sortOption, selectedDomain]);
 
   // Pagination
   const totalPages = Math.ceil(filteredBookmarks.length / pageSize);
@@ -213,10 +256,10 @@ const BookmarkView: React.FC = () => {
     if (barId) dispatch(navigateToFolder(barId));
   };
 
-  // Calcular dominios más frecuentes de TODOS los bookmarks
+  // Calcular dominios de la carpeta actual + anidadas
   const topDomains = useMemo(() => {
     const domainCount = new Map<string, number>();
-    for (const bm of bookmarks) {
+    for (const bm of folderBookmarks) {
       try {
         const domain = new URL(bm.url).hostname.replace('www.', '');
         domainCount.set(domain, (domainCount.get(domain) || 0) + 1);
@@ -224,11 +267,10 @@ const BookmarkView: React.FC = () => {
         // URL inválida, ignorar
       }
     }
-    const sorted = Array.from(domainCount.entries())
+    return Array.from(domainCount.entries())
       .sort((a, b) => b[1] - a[1])
       .map(([domain, count]) => ({ domain, count }));
-    return sorted;
-  }, [bookmarks]);
+  }, [folderBookmarks]);
 
   const visibleDomains = showAllDomains ? topDomains : topDomains.slice(0, 10);
 
