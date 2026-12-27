@@ -34,6 +34,9 @@ import {
   FolderOpen,
   Home,
   ChevronRight,
+  ExpandMore,
+  ExpandLess,
+  Language,
 } from '@mui/icons-material';
 import BookmarkCard from './BookmarkCard';
 import FolderCard from './FolderCard';
@@ -72,6 +75,8 @@ const BookmarkView: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [showRefreshSnackbar, setShowRefreshSnackbar] = useState(false);
   const [folderMenuAnchor, setFolderMenuAnchor] = useState<null | HTMLElement>(null);
+  const [showAllDomains, setShowAllDomains] = useState(false);
+  const [selectedDomain, setSelectedDomain] = useState<string | null>(null);
 
   useEffect(() => {
     dispatch(fetchTreeAndBookmarks());
@@ -136,7 +141,19 @@ const BookmarkView: React.FC = () => {
         bookmark.categories.some((cat) =>
           cat.toLowerCase().includes(searchQuery.toLowerCase())
         );
-      return matchesSearch;
+
+      // Filtrar por dominio seleccionado
+      let matchesDomain = true;
+      if (selectedDomain) {
+        try {
+          const domain = new URL(bookmark.url).hostname.replace('www.', '');
+          matchesDomain = domain === selectedDomain;
+        } catch {
+          matchesDomain = false;
+        }
+      }
+
+      return matchesSearch && matchesDomain;
     });
 
     filtered.sort((a, b) => {
@@ -155,7 +172,7 @@ const BookmarkView: React.FC = () => {
     });
 
     return filtered;
-  }, [bookmarks, searchQuery, sortOption]);
+  }, [bookmarks, searchQuery, sortOption, selectedDomain]);
 
   // Pagination
   const totalPages = Math.ceil(filteredBookmarks.length / pageSize);
@@ -194,6 +211,33 @@ const BookmarkView: React.FC = () => {
   const goToRoot = () => {
     const barId = rawTree[0]?.children?.[0]?.id;
     if (barId) dispatch(navigateToFolder(barId));
+  };
+
+  // Calcular dominios más frecuentes de TODOS los bookmarks
+  const topDomains = useMemo(() => {
+    const domainCount = new Map<string, number>();
+    for (const bm of bookmarks) {
+      try {
+        const domain = new URL(bm.url).hostname.replace('www.', '');
+        domainCount.set(domain, (domainCount.get(domain) || 0) + 1);
+      } catch {
+        // URL inválida, ignorar
+      }
+    }
+    const sorted = Array.from(domainCount.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([domain, count]) => ({ domain, count }));
+    return sorted;
+  }, [bookmarks]);
+
+  const visibleDomains = showAllDomains ? topDomains : topDomains.slice(0, 10);
+
+  const handleDomainClick = (domain: string) => {
+    if (selectedDomain === domain) {
+      setSelectedDomain(null);
+    } else {
+      setSelectedDomain(domain);
+    }
   };
 
   return (
@@ -290,6 +334,65 @@ const BookmarkView: React.FC = () => {
           </Fab>
         </Box>
       </Paper>
+
+      {/* ═══════ BARRA DE DOMINIOS TOP ═══════ */}
+      {topDomains.length > 0 && (
+        <Paper
+          elevation={0}
+          sx={{
+            p: 1.5,
+            mb: 2,
+            backgroundColor: '#fff',
+            border: '1px solid #e0e0e0',
+            borderRadius: 2,
+          }}
+        >
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 1 }}>
+            <Language sx={{ fontSize: 16, color: '#1a237e' }} />
+            <Typography variant="caption" sx={{ fontWeight: 700, color: '#1a237e' }}>
+              Dominios con más favoritos ({topDomains.length})
+            </Typography>
+          </Box>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+            {visibleDomains.map(({ domain, count }) => (
+              <Chip
+                key={domain}
+                label={`${domain} (${count})`}
+                size="small"
+                onClick={() => handleDomainClick(domain)}
+                sx={{
+                  fontSize: '0.7rem',
+                  height: 24,
+                  backgroundColor: selectedDomain === domain ? '#1a237e' : '#e8eaf6',
+                  color: selectedDomain === domain ? 'white' : '#283593',
+                  cursor: 'pointer',
+                  fontWeight: selectedDomain === domain ? 700 : 400,
+                  '&:hover': {
+                    backgroundColor: selectedDomain === domain ? '#283593' : '#c5cae9',
+                  },
+                }}
+              />
+            ))}
+            {topDomains.length > 10 && (
+              <Chip
+                icon={showAllDomains ? <ExpandLess /> : <ExpandMore />}
+                label={showAllDomains ? 'Ver menos' : `Ver todos (${topDomains.length})`}
+                size="small"
+                onClick={() => setShowAllDomains(!showAllDomains)}
+                sx={{
+                  fontSize: '0.7rem',
+                  height: 24,
+                  fontWeight: 600,
+                  backgroundColor: '#3f51b5',
+                  color: 'white',
+                  '& .MuiChip-icon': { color: 'white' },
+                  '&:hover': { backgroundColor: '#283593' },
+                }}
+              />
+            )}
+          </Box>
+        </Paper>
+      )}
 
       {/* ═══════ RUTA COMPLETA - DEBAJO DE LOS FILTROS ═══════ */}
       {/* Clic navega directamente a la carpeta */}
