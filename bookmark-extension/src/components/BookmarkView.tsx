@@ -1,0 +1,388 @@
+import React, { useEffect, useState, useMemo } from 'react';
+import {
+  Box,
+  Typography,
+  TextField,
+  InputAdornment,
+  ToggleButtonGroup,
+  ToggleButton,
+  Grid,
+  CircularProgress,
+  Alert,
+  Select,
+  MenuItem,
+  FormControl,
+  InputLabel,
+  Fab,
+  Snackbar,
+  Paper,
+  IconButton,
+  Pagination,
+  SelectChangeEvent,
+  Breadcrumbs,
+  Link,
+  Menu,
+  ListItemIcon,
+  ListItemText,
+  Chip,
+} from '@mui/material';
+import {
+  Search,
+  GridView,
+  ViewList,
+  Sort,
+  Refresh,
+  Folder,
+  FolderOpen,
+  Home,
+} from '@mui/icons-material';
+import BookmarkCard from './BookmarkCard';
+import { useAppDispatch, useAppSelector } from '../store/hooks';
+import {
+  fetchTreeAndBookmarks,
+  fetchCategories,
+  navigateToFolder,
+  setSearchQuery,
+  setCurrentPage,
+  setPageSize,
+} from '../store/bookmarkSlice';
+import { ViewMode, SortOption } from '../types/bookmark';
+
+const BookmarkView: React.FC = () => {
+  const dispatch = useAppDispatch();
+  const {
+    bookmarks,
+    breadcrumbs,
+    loading,
+    error,
+    searchQuery,
+    currentFolderId,
+    currentPage,
+    pageSize,
+    rawTree,
+  } = useAppSelector((state) => state.bookmarks);
+
+  const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  const [sortOption, setSortOption] = useState<SortOption>('date');
+  const [refreshing, setRefreshing] = useState(false);
+  const [showRefreshSnackbar, setShowRefreshSnackbar] = useState(false);
+  const [folderMenuAnchor, setFolderMenuAnchor] = useState<null | HTMLElement>(null);
+
+  useEffect(() => {
+    dispatch(fetchTreeAndBookmarks());
+    dispatch(fetchCategories());
+  }, [dispatch]);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    dispatch(fetchTreeAndBookmarks());
+    dispatch(fetchCategories());
+    setTimeout(() => {
+      setRefreshing(false);
+      setShowRefreshSnackbar(true);
+    }, 1000);
+  };
+
+  const handleFolderChange = (folderId: string) => {
+    dispatch(navigateToFolder(folderId));
+  };
+
+  const handleBreadcrumbClick = (folderId: string) => {
+    if (folderId !== currentFolderId) {
+      dispatch(navigateToFolder(folderId));
+    }
+  };
+
+  const handleSortChange = (e: SelectChangeEvent) => {
+    setSortOption(e.target.value as SortOption);
+  };
+
+  const handlePageChange = (_: React.ChangeEvent<unknown>, page: number) => {
+    dispatch(setCurrentPage(page));
+  };
+
+  const handlePageSizeChange = (e: SelectChangeEvent) => {
+    dispatch(setPageSize(Number(e.target.value)));
+  };
+
+  // Filter and sort bookmarks
+  const filteredBookmarks = useMemo(() => {
+    const filtered = bookmarks.filter((bookmark) => {
+      const matchesSearch =
+        bookmark.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        bookmark.url.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        bookmark.categories.some((cat) =>
+          cat.toLowerCase().includes(searchQuery.toLowerCase())
+        );
+      return matchesSearch;
+    });
+
+    filtered.sort((a, b) => {
+      switch (sortOption) {
+        case 'date':
+          return new Date(b.dateAdded).getTime() - new Date(a.dateAdded).getTime();
+        case 'title':
+          return a.title.localeCompare(b.title);
+        case 'url':
+          return a.url.localeCompare(b.url);
+        case 'category':
+          return (a.categories[0] || '').localeCompare(b.categories[0] || '');
+        default:
+          return 0;
+      }
+    });
+
+    return filtered;
+  }, [bookmarks, searchQuery, sortOption]);
+
+  // Pagination
+  const totalPages = Math.ceil(filteredBookmarks.length / pageSize);
+  const paginatedBookmarks = filteredBookmarks.slice(
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize
+  );
+
+  // Build folder menu items from raw tree
+  const folderMenuItems = useMemo(() => {
+    const items: { id: string; title: string; level: number }[] = [];
+
+    const traverse = (
+      nodes: chrome.bookmarks.BookmarkTreeNode[],
+      level: number = 0
+    ) => {
+      for (const node of nodes) {
+        if (!node.url && node.children) {
+          items.push({
+            id: node.id,
+            title: node.title || 'Sin nombre',
+            level,
+          });
+          if (node.children) {
+            traverse(node.children, level + 1);
+          }
+        }
+      }
+    };
+
+    traverse(rawTree);
+    return items;
+  }, [rawTree]);
+
+  return (
+    <Box sx={{ p: 2, minHeight: '100vh', backgroundColor: '#f5f5f5' }}>
+      {/* Header */}
+      <Box sx={{ mb: 3 }}>
+        <Typography variant="h4" gutterBottom sx={{ fontWeight: 700, color: '#1a237e' }}>
+          📑 Bookmark Manager ABC
+        </Typography>
+
+        {/* Breadcrumbs */}
+        <Breadcrumbs aria-label="breadcrumb" sx={{ mb: 1 }}>
+          {breadcrumbs.map((crumb, index) => (
+            <Link
+              key={crumb.id}
+              component="button"
+              underline="hover"
+              color="inherit"
+              onClick={() => handleBreadcrumbClick(crumb.id)}
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                cursor: 'pointer',
+                '&:hover': { color: 'primary.main' },
+                fontWeight: index === breadcrumbs.length - 1 ? 600 : 400,
+              }}
+            >
+              {index === 0
+                ? <Home sx={{ mr: 0.5, fontSize: 18 }} />
+                : <FolderOpen sx={{ mr: 0.5, fontSize: 18 }} />}
+              {crumb.title}
+            </Link>
+          ))}
+        </Breadcrumbs>
+
+        <Typography variant="body2" color="text.secondary">
+          {filteredBookmarks.length} favoritos en esta carpeta
+        </Typography>
+      </Box>
+
+      {/* Toolbar */}
+      <Paper
+        elevation={1}
+        sx={{
+          p: 2,
+          mb: 3,
+          borderRadius: 2,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 2,
+        }}
+      >
+        {/* Search */}
+        <TextField
+          fullWidth
+          placeholder="Buscar por título, URL o categoría..."
+          value={searchQuery}
+          onChange={(e) => dispatch(setSearchQuery(e.target.value))}
+          InputProps={{
+            startAdornment: (
+              <InputAdornment position="start">
+                <Search />
+              </InputAdornment>
+            ),
+          }}
+          size="small"
+          variant="outlined"
+        />
+
+        {/* View controls */}
+        <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
+          <ToggleButtonGroup
+            value={viewMode}
+            exclusive
+            onChange={(_, value) => value && setViewMode(value)}
+            size="small"
+          >
+            <ToggleButton value="grid">
+              <GridView />
+            </ToggleButton>
+            <ToggleButton value="list">
+              <ViewList />
+            </ToggleButton>
+          </ToggleButtonGroup>
+
+          <FormControl size="small" sx={{ minWidth: 150 }}>
+            <InputLabel>Ordenar por</InputLabel>
+            <Select
+              value={sortOption}
+              onChange={handleSortChange}
+              startAdornment={
+                <InputAdornment position="start">
+                  <Sort />
+                </InputAdornment>
+              }
+            >
+              <MenuItem value="date">Fecha</MenuItem>
+              <MenuItem value="title">Título</MenuItem>
+              <MenuItem value="url">URL</MenuItem>
+              <MenuItem value="category">Categoría</MenuItem>
+            </Select>
+          </FormControl>
+
+          <FormControl size="small" sx={{ minWidth: 100 }}>
+            <InputLabel>Por página</InputLabel>
+            <Select value={pageSize.toString()} onChange={handlePageSizeChange}>
+              <MenuItem value={10}>10</MenuItem>
+              <MenuItem value={20}>20</MenuItem>
+              <MenuItem value={50}>50</MenuItem>
+              <MenuItem value={100}>100</MenuItem>
+            </Select>
+          </FormControl>
+
+          <IconButton size="small" onClick={(e) => setFolderMenuAnchor(e.currentTarget)} sx={{ ml: 'auto' }}>
+            <Folder />
+          </IconButton>
+
+          <Fab size="small" color="primary" onClick={handleRefresh} disabled={refreshing}>
+            {refreshing ? <CircularProgress size={20} /> : <Refresh />}
+          </Fab>
+        </Box>
+      </Paper>
+
+      {/* Folder selection menu */}
+      <Menu
+        anchorEl={folderMenuAnchor}
+        open={Boolean(folderMenuAnchor)}
+        onClose={() => setFolderMenuAnchor(null)}
+      >
+        {folderMenuItems.map((item) => (
+          <MenuItem
+            key={item.id}
+            onClick={() => {
+              handleFolderChange(item.id);
+              setFolderMenuAnchor(null);
+            }}
+            sx={{ pl: 2 + item.level * 2 }}
+          >
+            <ListItemIcon>
+              <Folder fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>{item.title}</ListItemText>
+            {item.id === currentFolderId && (
+              <Chip label="Actual" size="small" color="primary" />
+            )}
+          </MenuItem>
+        ))}
+      </Menu>
+
+      {/* Loading */}
+      {loading && (
+        <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
+          <CircularProgress />
+        </Box>
+      )}
+
+      {/* Error */}
+      {error && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {error}
+        </Alert>
+      )}
+
+      {/* Bookmarks grid/list */}
+      {!loading && !error && (
+        <>
+          <Grid container spacing={2}>
+            {paginatedBookmarks.length === 0 ? (
+              <Grid item xs={12}>
+                <Box sx={{ textAlign: 'center', py: 4 }}>
+                  <Typography variant="h6" color="text.secondary">
+                    {searchQuery
+                      ? 'No se encontraron favoritos con esa búsqueda'
+                      : 'Esta carpeta está vacía'}
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                    {searchQuery
+                      ? 'Intenta con otros términos de búsqueda'
+                      : 'Los marcadores de Chrome aparecerán aquí'}
+                  </Typography>
+                </Box>
+              </Grid>
+            ) : (
+              paginatedBookmarks.map((bookmark) => (
+                <Grid item xs={12} sm={6} md={4} lg={3} key={bookmark.id}>
+                  <BookmarkCard bookmark={bookmark} />
+                </Grid>
+              ))
+            )}
+          </Grid>
+
+          {/* Pagination */}
+          {totalPages > 1 && (
+            <Box sx={{ display: 'flex', justifyContent: 'center', mt: 3 }}>
+              <Pagination
+                count={totalPages}
+                page={currentPage}
+                onChange={handlePageChange}
+                color="primary"
+                showFirstButton
+                showLastButton
+              />
+            </Box>
+          )}
+        </>
+      )}
+
+      {/* Refresh snackbar */}
+      <Snackbar
+        open={showRefreshSnackbar}
+        autoHideDuration={2000}
+        onClose={() => setShowRefreshSnackbar(false)}
+        message="Marcadores actualizados"
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      />
+    </Box>
+  );
+};
+
+export default BookmarkView;
