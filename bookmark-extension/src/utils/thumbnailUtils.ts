@@ -1,8 +1,10 @@
 export type ThumbnailData = {
-  type: "embed" | "image" | "none";
+  type: "embed" | "image" | "page" | "none";
   url: string;
   embedUrl: string | null;
   imageUrl: string | null;
+  matchedRule: boolean;
+  iframeAllowed: boolean;
 };
 
 export interface VideoPageMetadata {
@@ -11,6 +13,196 @@ export interface VideoPageMetadata {
   thumbnail: string | null;
   width: number | null;
   height: number | null;
+}
+
+export interface ThumbnailRule {
+  id: string;
+  name: string;
+  domain: string;
+  type: "image" | "embed";
+  template: string;
+  idPattern?: string;
+}
+
+export const DEFAULT_THUMBNAIL_RULES: ThumbnailRule[] = [
+  {
+    id: "pornmedium",
+    name: "PornMedium",
+    domain: "pornmedium.com",
+    type: "image",
+    template: "https://images.cdnarc.com/preview/{id}.webp",
+  },
+  {
+    id: "xfree",
+    name: "xfree",
+    domain: "xfree.com",
+    type: "embed",
+    template: "https://www.xfree.com/embed/{id}",
+  },
+  {
+    id: "xvideos",
+    name: "xvideos",
+    domain: "xvideos.com",
+    type: "embed",
+    template: "https://www.xvideos.com/embedframe/{id}",
+  },
+  {
+    id: "dominio",
+    name: "dominio.com",
+    domain: "dominio.com",
+    type: "embed",
+    template: "{origin}/embed/{viewkey}",
+  },
+  {
+    id: "pornpics-naudia-nyce",
+    name: "PornPics - Naudia Nyce",
+    domain: "pornpics.com",
+    type: "image",
+    template: "https://cdni.pornpics.com/models/n/naudia_nyce.jpg",
+    idPattern: "/pornstars/(naudia-nyce)/?$",
+  },
+  {
+    id: "pornpics-nadia-noja",
+    name: "PornPics - Nadia Noja",
+    domain: "pornpics.com",
+    type: "image",
+    template: "https://cdni.pornpics.com/models/n/nadia_noja.jpg",
+    idPattern: "/pornstars/(nadia-noja)(?:-1)?/?$",
+  },
+];
+
+const THUMBNAIL_RULE_TYPES = ["image", "embed"] as const;
+const THUMBNAIL_TEMPLATE_VARIABLES = [
+  "id",
+  "id_underscore",
+  "viewkey",
+  "video_id",
+  "v",
+  "path",
+  "url",
+  "origin",
+];
+
+export function isThumbnailRule(value: unknown): value is ThumbnailRule {
+  if (!value || typeof value !== "object") return false;
+  const rule = value as Partial<ThumbnailRule>;
+  return (
+    typeof rule.id === "string" &&
+    typeof rule.name === "string" &&
+    typeof rule.domain === "string" &&
+    typeof rule.template === "string" &&
+    (rule.idPattern === undefined || typeof rule.idPattern === "string") &&
+    THUMBNAIL_RULE_TYPES.includes(rule.type as ThumbnailRule["type"])
+  );
+}
+
+export function validateThumbnailRule(rule: ThumbnailRule): string | null {
+  const domain = rule.domain.trim().toLowerCase();
+  if (!rule.name.trim()) return "Escribe un nombre para la regla.";
+  if (!domain || domain.includes("/") || domain.includes(":")) {
+    return "Escribe un dominio válido, por ejemplo: example.com.";
+  }
+  try {
+    const domainUrl = new URL(`https://${domain}`);
+    if (
+      domainUrl.hostname !== domain ||
+      domainUrl.pathname !== "/" ||
+      domainUrl.search ||
+      domainUrl.hash
+    ) {
+      return "Escribe solo el dominio, sin protocolo ni ruta.";
+    }
+  } catch {
+    return "Escribe un dominio válido, por ejemplo: example.com.";
+  }
+
+  if (!rule.template.trim()) return "Escribe la URL de destino.";
+  if (rule.idPattern) {
+    if (rule.idPattern.length > 200) return "El patrón para extraer el ID es demasiado largo.";
+    try {
+      new RegExp(rule.idPattern);
+    } catch {
+      return "El patrón para extraer el ID no es una expresión válida.";
+    }
+  }
+  const variables = Array.from(rule.template.matchAll(/\{([^{}]*)\}/g), (match) => match[1]);
+  if (variables.some((variable) => !THUMBNAIL_TEMPLATE_VARIABLES.includes(variable.toLowerCase()))) {
+    return `Variable no válida. Usa: ${THUMBNAIL_TEMPLATE_VARIABLES.map((variable) => `{${variable}}`).join(", ")}.`;
+  }
+  if (/[{}]/.test(rule.template.replace(/\{[a-z_]+\}/gi, ""))) {
+    return "La plantilla contiene una variable sin cerrar o no válida.";
+  }
+  const testUrl = rule.template.replace(/\{([a-z_]+)\}/gi, (_match, variable: string) =>
+    variable.toLowerCase() === "origin"
+      ? "https://example.com"
+      : variable.toLowerCase() === "url"
+        ? "https://example.com/video.mp4"
+        : "valor",
+  );
+  try {
+    const destination = new URL(testUrl);
+    if (destination.protocol !== "http:" && destination.protocol !== "https:") {
+      return "La URL de destino debe usar HTTP o HTTPS.";
+    }
+  } catch {
+    return "La plantilla debe generar una URL HTTP o HTTPS válida.";
+  }
+  return null;
+}
+
+export function getThumbnailRuleVariables(
+  url: URL,
+  originalUrl: string,
+  idPattern?: string,
+): Record<string, string> | null {
+  const queryValue = (...keys: string[]) => {
+    for (const key of keys) {
+      const value = url.searchParams.get(key);
+      if (value) return value;
+    }
+    return "";
+  };
+  const pathId =
+    url.pathname.match(/(?:^|\/)video\.([a-z0-9]+)(?:\/|$)/i)?.[1] ??
+    url.pathname.match(/-([a-z0-9]+)\/?$/i)?.[1] ??
+    url.pathname.split("/").filter(Boolean).slice(-1)[0] ??
+    "";
+  let id = queryValue("id", "video_id", "viewkey", "v", "videoid", "vid", "video") || pathId;
+  if (idPattern) {
+    try {
+      const match = url.pathname.match(new RegExp(idPattern));
+      if (!match?.[1]) return null;
+      id = match[1];
+    } catch {
+      return null;
+    }
+  }
+
+  return {
+    id,
+    id_underscore: id.replace(/-/g, "_"),
+    viewkey: queryValue("viewkey"),
+    video_id: queryValue("video_id"),
+    v: queryValue("v"),
+    path: url.pathname.replace(/^\/+/, ""),
+    url: originalUrl,
+    origin: url.origin,
+  };
+}
+
+function resolveRuleTemplate(template: string, variables: Record<string, string>): string | null {
+  if (template.trim() === "{url}") return variables.url || null;
+
+  let unresolved = false;
+  const destination = template.replace(/\{([a-z_]+)\}/gi, (_match, key: string) => {
+    const value = variables[key.toLowerCase()];
+    if (!value) {
+      unresolved = true;
+      return "";
+    }
+    return key.toLowerCase() === "origin" ? value : encodeURIComponent(value);
+  });
+  return unresolved ? null : destination;
 }
 
 const getMetaContent = (
@@ -70,64 +262,6 @@ export async function fetchVideoPageMetadata(
   };
 }
 
-function getEmbedUrl(url: string): string | null {
-  try {
-    const urlObj = new URL(url);
-    const hostname = urlObj.hostname.replace("www.", "").toLowerCase();
-
-    if (/\/embed\/[^/]+\/?$/i.test(urlObj.pathname)) {
-      return urlObj.href;
-    }
-
-    // xvideos.com: /video.ID/video -> /embedframe/ID
-    if (hostname === "xvideos.com") {
-      const match = url.match(/\/video\.([a-z0-9]+)\//i);
-      if (match) return "https://www.xvideos.com/embedframe/" + match[1];
-      return null;
-    }
-
-    // xfree.com: ?id=XXX -> /embed/XXX
-    if (hostname === "xfree.com") {
-      const id = urlObj.searchParams.get("id");
-      if (id) return "https://www.xfree.com/embed/" + id;
-      return null;
-    }
-
-    // dominios.com: /video?viewkey=XXX -> /embed/XXX
-    if (hostname.includes("dominio.com")) {
-      const id = urlObj.searchParams.get("viewkey");
-      if (id) return urlObj.origin + "/embed/" + id;
-      return null;
-    }
-
-    // Excluir pornmedium del patron generico
-    if (hostname.includes("pornmedium")) {
-      return null;
-    }
-
-    // patron generico: ?id=, ?video_id=, ?v=, ?videoid=
-    const videoParams = [
-      "id",
-      "video_id",
-      "viewkey",
-      "v",
-      "videoid",
-      "vid",
-      "video",
-    ];
-    for (const param of videoParams) {
-      const value = urlObj.searchParams.get(param);
-      if (value && /^[a-zA-Z0-9_-]{4,}$/.test(value)) {
-        return urlObj.origin + "/embed/" + value;
-      }
-    }
-
-    return null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Detecta si la URL es un video directo (.mp4, .webm, .ogg)
  */
@@ -139,67 +273,70 @@ export function isDirectVideo(url: string): boolean {
   }
 }
 
-/**
- * Extrae el ID de pornmedium del ultimo guion
- * URL: https://pornmedium.com/video/...-27418960
- * Imagen: https://images.cdnarc.com/preview/27418960.webp
- */
-function getPornMediumImage(url: string): string | null {
+export function getThumbnailData(
+  url: string,
+  rules: ThumbnailRule[] = DEFAULT_THUMBNAIL_RULES,
+  _iframeDomains: string[] = [],
+): ThumbnailData {
+  let urlObj: URL;
   try {
-    const urlObj = new URL(url);
-    const hostname = urlObj.hostname.replace("www.", "").toLowerCase();
-    if (!hostname.includes("pornmedium")) return null;
-
-    const lastDash = url.lastIndexOf("-");
-    if (lastDash === -1) return null;
-
-    const id = url.substring(lastDash + 1);
-    if (!/^\d+$/.test(id)) return null;
-
-    return "https://images.cdnarc.com/preview/" + id + ".webp";
+    urlObj = new URL(url);
   } catch {
-    return null;
+    return { type: "none", url, embedUrl: null, imageUrl: null, matchedRule: false, iframeAllowed: false };
   }
-}
-
-export function getThumbnailData(url: string): ThumbnailData {
-  // PornMedium: thumbnail de imagen
-  const pornMediumImg = getPornMediumImage(url);
-  if (pornMediumImg) {
-    return {
-      type: "image",
-      url,
-      embedUrl: null,
-      imageUrl: pornMediumImg,
-    };
+  if (urlObj.protocol !== "http:" && urlObj.protocol !== "https:") {
+    return { type: "none", url, embedUrl: null, imageUrl: null, matchedRule: false, iframeAllowed: false };
   }
 
-  // Video directo
+  const hostname = urlObj.hostname.toLowerCase().replace(/^www\./, "");
+  for (const rule of rules) {
+    const domain = rule.domain.trim().toLowerCase().replace(/^www\./, "");
+    if (hostname !== domain && !hostname.endsWith(`.${domain}`)) continue;
+    const variables = getThumbnailRuleVariables(urlObj, url, rule.idPattern);
+    if (!variables) {
+      continue;
+    }
+    const destination = resolveRuleTemplate(rule.template, variables);
+    if (!destination) {
+      return { type: "none", url, embedUrl: null, imageUrl: null, matchedRule: false, iframeAllowed: false };
+    }
+
+    try {
+      const targetUrl = new URL(destination);
+      if (targetUrl.protocol !== "http:" && targetUrl.protocol !== "https:") {
+        return { type: "none", url, embedUrl: null, imageUrl: null, matchedRule: false, iframeAllowed: false };
+      }
+      const needsIframe = rule.type === "embed" && !isDirectVideo(targetUrl.href);
+      return {
+        type: rule.type,
+        url,
+        embedUrl: rule.type === "embed" ? targetUrl.href : null,
+        imageUrl: rule.type === "image" ? targetUrl.href : null,
+        matchedRule: true,
+        iframeAllowed: needsIframe,
+      };
+    } catch {
+      return { type: "none", url, embedUrl: null, imageUrl: null, matchedRule: false, iframeAllowed: false };
+    }
+  }
+
   if (isDirectVideo(url)) {
     return {
       type: "embed",
       url,
       embedUrl: url,
       imageUrl: null,
+      matchedRule: false,
+      iframeAllowed: false,
     };
   }
 
-  // Intentar obtener embed URL
-  const embedUrl = getEmbedUrl(url);
-  if (embedUrl) {
-    return {
-      type: "embed",
-      url,
-      embedUrl,
-      imageUrl: null,
-    };
-  }
-
-  // Sin embed: none
   return {
-    type: "none",
+    type: "page",
     url,
     embedUrl: null,
     imageUrl: null,
+    matchedRule: false,
+    iframeAllowed: false,
   };
 }

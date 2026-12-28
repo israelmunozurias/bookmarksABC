@@ -3,16 +3,20 @@ import { createTheme } from '@mui/material/styles';
 const theme = createTheme({
   palette: {
     primary: {
-      main: '#1976d2',
-      light: '#42a5f5',
-      dark: '#1565c0',
+      main: '#5b5bd6',
+      light: '#8585e6',
+      dark: '#4646ad',
     },
     secondary: {
-      main: '#dc004e',
+      main: '#ec4899',
     },
     background: {
-      default: '#f5f5f5',
+      default: '#f6f7fb',
       paper: '#ffffff',
+    },
+    text: {
+      primary: '#18181b',
+      secondary: '#71717a',
     },
     error: {
       main: '#f44336',
@@ -25,14 +29,31 @@ const theme = createTheme({
     fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, sans-serif',
   },
   components: {
+    MuiCssBaseline: {
+      styleOverrides: {
+        body: {
+          margin: 0,
+          backgroundImage:
+            'radial-gradient(circle at top right, rgba(91,91,214,0.07), transparent 28rem)',
+        },
+        '*': {
+          boxSizing: 'border-box',
+        },
+      },
+    },
     MuiCard: {
       styleOverrides: {
         root: {
-          borderRadius: 12,
-          boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
-          '&:hover': {
-            boxShadow: '0 4px 16px rgba(0,0,0,0.15)',
-          },
+          borderRadius: 16,
+          border: '1px solid #e8e8ef',
+          boxShadow: '0 1px 2px rgba(24,24,27,0.03)',
+        },
+      },
+    },
+    MuiPaper: {
+      styleOverrides: {
+        root: {
+          backgroundImage: 'none',
         },
       },
     },

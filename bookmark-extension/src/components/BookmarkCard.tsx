@@ -39,6 +39,7 @@ import {
   isDirectVideo,
 } from '../utils/thumbnailUtils';
 import type { VideoPageMetadata } from '../utils/thumbnailUtils';
+import type { ThumbnailRule } from '../utils/thumbnailUtils';
 
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import {
@@ -50,9 +51,12 @@ import {
   moveBookmark,
 } from '../store/bookmarkSlice';
 import { getFolderMenuItems } from '../utils/bookmarkUtils';
+import WebsitePreview from './WebsitePreview';
 
 interface BookmarkCardProps {
   bookmark: Bookmark;
+  thumbnailRules: ThumbnailRule[];
+  iframeDomains: string[];
 }
 
 interface VideoMetadata {
@@ -85,7 +89,7 @@ const formatVideoDuration = (duration: number): string => {
     : `${twoDigits(minutes)}:${twoDigits(seconds)}`;
 };
 
-const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
+const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark, thumbnailRules, iframeDomains }) => {
   const theme = useTheme();
   const dispatch = useAppDispatch();
   const { categories, rawTree } = useAppSelector((state) => state.bookmarks);
@@ -98,7 +102,10 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
   const [showMoveDialog, setShowMoveDialog] = useState(false);
   const [showEditDialog, setShowEditDialog] = useState(false);
   const [editTitle, setEditTitle] = useState(bookmark.title);
-  const thumbData = useMemo(() => getThumbnailData(bookmark.url), [bookmark.url]);
+  const thumbData = useMemo(
+    () => getThumbnailData(bookmark.url, thumbnailRules, iframeDomains),
+    [bookmark.url, thumbnailRules, iframeDomains],
+  );
   const videoMetadataKey = thumbData.embedUrl ?? '';
   const directVideo = Boolean(thumbData.embedUrl && isDirectVideo(thumbData.embedUrl));
   const [videoMetadata, setVideoMetadata] = useState<VideoMetadata | null>(null);
@@ -427,8 +434,14 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
           position: 'relative',
           overflow: 'visible',
           opacity: bookmark.isDead ? 0.6 : 1,
-          border: bookmark.isDead ? '2px solid #f44336' : 'none',
-          transition: 'all 0.3s ease',
+          border: bookmark.isDead ? '1px solid #ef4444' : '1px solid #e8e8ef',
+          borderRadius: 3,
+          transition: 'transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease',
+          '&:hover': {
+            transform: 'translateY(-3px)',
+            borderColor: alpha(theme.palette.primary.main, 0.28),
+            boxShadow: '0 14px 34px rgba(24,24,27,0.10)',
+          },
         }}
       >
         {/* Eye icon - solo mostrar si YA fue visto */}
@@ -555,7 +568,6 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
                   <video
                     src={thumbData.embedUrl}
                     controls
-                    preload="metadata"
                     onLoadedMetadata={(event) => {
                       const video = event.currentTarget;
                       setVideoMetadata({
@@ -582,7 +594,7 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
                       height: '100%',
                     }}
                   />
-                ) : (
+                ) : thumbData.iframeAllowed ? (
                   <iframe
                     src={thumbData.embedUrl}
                     onLoad={() => {
@@ -597,7 +609,13 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
                       border: 'none',
                     }}
                     allowFullScreen
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  />
+                ) : (
+                  <WebsitePreview
+                    url={bookmark.url}
+                    title={bookmark.title}
+                    faviconUrl={bookmark.faviconUrl}
                   />
                 )}
               </Box>
@@ -613,7 +631,7 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
                               ? `${currentVideoMetadata.width}x${currentVideoMetadata.height} (${currentVideoMetadata.height}p)`
                               : '',
                           ].filter(Boolean).join(' · ') || 'Metadatos no disponibles'
-                      : 'Cargando metadatos del video...'}
+                      : 'Los metadatos se cargarán al reproducir'}
                   </Typography>
                 ) : currentExternalEmbedMetadata?.status === 'loading' ? (
                   <Typography variant="caption" color="text.secondary">
@@ -713,7 +731,15 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
               </Box>
             </Box>
           )}
-
+          {thumbData.type === 'page' && (
+            <Box sx={{ mb: 1.5 }}>
+              <WebsitePreview
+                url={bookmark.url}
+                title={bookmark.title}
+                faviconUrl={bookmark.faviconUrl}
+              />
+            </Box>
+          )}
           {/* Fila: Fecha + Tipo + Categorías + Agregar */}
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, alignItems: 'center', mb: 1 }}>
             <Typography variant="caption" color="text.secondary">

@@ -25,19 +25,35 @@ const FolderCard: React.FC<FolderCardProps> = ({ folderId, folderName, onNavigat
       onClick={() => onNavigate(folderId)}
       sx={{
         cursor: 'pointer',
-        transition: 'all 0.2s ease',
+        minHeight: 150,
+        borderRadius: 3,
+        transition: 'all 180ms ease',
+        border: '1px solid #e8e8ef',
+        background:
+          'linear-gradient(145deg, rgba(91,91,214,0.08), rgba(255,255,255,1) 65%)',
         '&:hover': {
-          transform: 'translateY(-4px)',
-          boxShadow: `0 4px 20px ${alpha(theme.palette.primary.main, 0.3)}`,
+          transform: 'translateY(-3px)',
+          borderColor: alpha(theme.palette.primary.main, 0.35),
+          boxShadow: `0 12px 28px ${alpha(theme.palette.primary.main, 0.12)}`,
         },
-        border: `2px solid ${alpha(theme.palette.primary.main, 0.2)}`,
       }}
     >
       <CardContent sx={{ textAlign: 'center', py: 3 }}>
-        <Box sx={{ mb: 2 }}>
+        <Box
+          sx={{
+            mb: 1.5,
+            mx: 'auto',
+            width: 64,
+            height: 64,
+            borderRadius: '18px',
+            display: 'grid',
+            placeItems: 'center',
+            backgroundColor: alpha(theme.palette.primary.main, 0.1),
+          }}
+        >
           <Folder
             sx={{
-              fontSize: 60,
+              fontSize: 38,
               color: theme.palette.primary.main,
             }}
           />

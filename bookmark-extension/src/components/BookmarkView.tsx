@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { Suspense, useEffect, useState, useMemo } from 'react';
 import {
   Box,
   Typography,
@@ -23,6 +23,8 @@ import {
   ListItemIcon,
   ListItemText,
   Chip,
+  Tabs,
+  Tab,
 } from '@mui/material';
 import {
   Search,
@@ -50,12 +52,20 @@ import {
   setPageSize,
 } from '../store/bookmarkSlice';
 import { ViewMode, SortOption, Bookmark } from '../types/bookmark';
+import { DEFAULT_THUMBNAIL_RULES } from '../utils/thumbnailUtils';
+import type { ThumbnailRule } from '../utils/thumbnailUtils';
+import {
+  loadThumbnailRules,
+  saveThumbnailRules,
+} from '../utils/chromeStorage';
 import {
   getBookmarkDomain,
   getBookmarkIdsInSubtree,
   getFolderMenuItems,
   getNodeById,
 } from '../utils/bookmarkUtils';
+
+const ThumbnailRulesView = React.lazy(() => import('./ThumbnailRulesView'));
 
 interface SubFolder {
   id: string;
@@ -83,12 +93,35 @@ const BookmarkView: React.FC = () => {
   const [folderMenuAnchor, setFolderMenuAnchor] = useState<null | HTMLElement>(null);
   const [showAllDomains, setShowAllDomains] = useState(false);
   const [selectedDomain, setSelectedDomain] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState(0);
+  const [thumbnailRules, setThumbnailRules] = useState<ThumbnailRule[]>(
+    DEFAULT_THUMBNAIL_RULES.map((rule) => ({ ...rule })),
+  );
+  const [thumbnailRulesError, setThumbnailRulesError] = useState<string | null>(null);
   const hasActiveFilter = searchQuery.trim().length > 0 || selectedDomain !== null;
 
   useEffect(() => {
     dispatch(fetchTreeAndBookmarks());
     dispatch(fetchCategories());
   }, [dispatch]);
+
+  useEffect(() => {
+    let active = true;
+    loadThumbnailRules()
+      .then((rules) => {
+        if (active) setThumbnailRules(rules);
+      })
+      .catch((loadError: unknown) => {
+        if (active) {
+          setThumbnailRulesError(
+            loadError instanceof Error ? loadError.message : 'No se pudieron cargar las reglas.',
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     setSelectedDomain(null);
@@ -216,28 +249,74 @@ const BookmarkView: React.FC = () => {
     }
   };
 
+  const handleSaveThumbnailRules = async (rules: ThumbnailRule[]) => {
+    await saveThumbnailRules(rules);
+    setThumbnailRules(rules);
+    setThumbnailRulesError(null);
+  };
+
   return (
-    <Box sx={{ p: 2, minHeight: '100vh', backgroundColor: '#f5f5f5' }}>
+    <Box sx={{ px: { xs: 1.5, sm: 3 }, py: { xs: 2, sm: 3 }, minHeight: '100vh' }}>
+      <Tabs
+        value={activeTab}
+        onChange={(_, value: number) => setActiveTab(value)}
+        aria-label="Secciones de Bookmark Manager ABC"
+        sx={{
+          mb: 3,
+          minHeight: 44,
+          borderBottom: '1px solid #e8e8ef',
+          '& .MuiTab-root': { minHeight: 44, textTransform: 'none', fontWeight: 700 },
+        }}
+      >
+        <Tab label="Bookmark Manager ABC" />
+        <Tab label="ABC de miniaturas" />
+      </Tabs>
+      {activeTab === 1 ? (
+      <Suspense fallback={<Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}><CircularProgress /></Box>}>
+        <ThumbnailRulesView
+          rules={thumbnailRules}
+          onSaveRules={handleSaveThumbnailRules}
+          storageError={thumbnailRulesError}
+        />
+      </Suspense>
+      ) : (
+      <>
       {/* Header */}
-      <Box sx={{ mb: 3 }}>
-        <Typography variant="h4" gutterBottom sx={{ fontWeight: 700, color: '#1a237e' }}>
-          📑 Bookmark Manager ABC
-        </Typography>
-        <Typography variant="body2" color="text.secondary">
-          {filteredBookmarks.length} favoritos en esta carpeta
-        </Typography>
+      <Box sx={{ mb: 2.5, display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 2 }}>
+        <Box>
+          <Typography variant="overline" sx={{ color: 'primary.main', fontWeight: 800, letterSpacing: '0.12em' }}>
+            Biblioteca
+          </Typography>
+          <Typography variant="h4" sx={{ fontWeight: 800, color: 'text.primary', letterSpacing: '-0.04em', lineHeight: 1.1 }}>
+            Bookmark Manager ABC
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.8 }}>
+            {filteredBookmarks.length} favoritos en esta carpeta
+          </Typography>
+        </Box>
+        <Fab
+          size="medium"
+          color="primary"
+          onClick={handleRefresh}
+          disabled={refreshing}
+          sx={{ boxShadow: '0 8px 24px rgba(91,91,214,0.28)' }}
+        >
+          {refreshing ? <CircularProgress size={20} color="inherit" /> : <Refresh />}
+        </Fab>
       </Box>
 
       {/* Toolbar / Filtros */}
       <Paper
         elevation={1}
         sx={{
-          p: 2,
-          mb: 2,
-          borderRadius: 2,
+          p: 1.5,
+          mb: 1.5,
+          borderRadius: 3,
+          border: '1px solid #e8e8ef',
+          boxShadow: '0 6px 24px rgba(24,24,27,0.04)',
           display: 'flex',
           flexDirection: 'column',
-          gap: 2,
+          gap: 1.25,
         }}
       >
         {/* Search */}
@@ -255,6 +334,15 @@ const BookmarkView: React.FC = () => {
           }}
           size="small"
           variant="outlined"
+          sx={{
+            '& .MuiOutlinedInput-root': {
+              borderRadius: 2.5,
+              backgroundColor: '#fafafa',
+              '& fieldset': { borderColor: '#ededf2' },
+              '&:hover fieldset': { borderColor: '#d9d9e6' },
+              '&.Mui-focused fieldset': { borderColor: 'primary.main', borderWidth: 1 },
+            },
+          }}
         />
 
         {/* View controls */}
@@ -303,9 +391,6 @@ const BookmarkView: React.FC = () => {
             <Folder />
           </IconButton>
 
-          <Fab size="small" color="primary" onClick={handleRefresh} disabled={refreshing}>
-            {refreshing ? <CircularProgress size={20} /> : <Refresh />}
-          </Fab>
         </Box>
       </Paper>
 
@@ -317,8 +402,8 @@ const BookmarkView: React.FC = () => {
             p: 1.5,
             mb: 2,
             backgroundColor: '#fff',
-            border: '1px solid #e0e0e0',
-            borderRadius: 2,
+            border: '1px solid #e8e8ef',
+            borderRadius: 3,
           }}
         >
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 1 }}>
@@ -375,9 +460,9 @@ const BookmarkView: React.FC = () => {
         sx={{
           p: 1.5,
           mb: 3,
-          backgroundColor: '#e8eaf6',
-          border: '1px solid #c5cae9',
-          borderRadius: 2,
+          backgroundColor: 'rgba(255,255,255,0.78)',
+          border: '1px solid #e8e8ef',
+          borderRadius: 3,
           display: 'flex',
           alignItems: 'center',
           flexWrap: 'wrap',
@@ -503,7 +588,11 @@ const BookmarkView: React.FC = () => {
             ) : (
               paginatedBookmarks.map((bookmark) => (
                 <Grid item xs={12} sm={viewMode === 'grid' ? 6 : 12} md={viewMode === 'grid' ? 4 : 12} lg={viewMode === 'grid' ? 3 : 12} key={bookmark.id}>
-                  <BookmarkCard bookmark={bookmark} />
+                  <BookmarkCard
+                    bookmark={bookmark}
+                    thumbnailRules={thumbnailRules}
+                    iframeDomains={[]}
+                  />
                 </Grid>
               ))
             )}
@@ -533,6 +622,8 @@ const BookmarkView: React.FC = () => {
         message="Marcadores actualizados"
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
       />
+      </>
+      )}
     </Box>
   );
 };
