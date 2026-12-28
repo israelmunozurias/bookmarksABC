@@ -42,7 +42,9 @@ import {
   deleteBookmark,
   moveToDeadFolder,
   updateBookmark,
+  moveBookmark,
 } from '../store/bookmarkSlice';
+import { getFolderMenuItems } from '../utils/bookmarkUtils';
 
 interface BookmarkCardProps {
   bookmark: Bookmark;
@@ -51,7 +53,8 @@ interface BookmarkCardProps {
 const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
   const theme = useTheme();
   const dispatch = useAppDispatch();
-  const { categories } = useAppSelector((state) => state.bookmarks);
+  const { categories, rawTree } = useAppSelector((state) => state.bookmarks);
+  const folders = useMemo(() => getFolderMenuItems(rawTree), [rawTree]);
 
 
   const [showSnackbar, setShowSnackbar] = useState(false);
@@ -523,10 +526,21 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
           </Box>
         </DialogTitle>
         <DialogContent>
-          <Typography color="text.secondary" sx={{ py: 2 }}>
-            Funcionalidad de mover a otra carpeta de bookmarks de Chrome.
-            Esta acción moverá el favorito a la carpeta seleccionada en Chrome.
-          </Typography>
+          <List disablePadding>
+            {folders.map((folder) => (
+              <ListItemButton
+                key={folder.id}
+                onClick={() => {
+                  dispatch(moveBookmark({ bookmarkId: bookmark.id, folderId: folder.id }));
+                  setShowMoveDialog(false);
+                }}
+                sx={{ borderRadius: 1, pl: 2 + folder.level * 2 }}
+              >
+                <FolderOpen sx={{ mr: 1.5, fontSize: 18, color: theme.palette.primary.main }} />
+                <ListItemText primary={folder.title} />
+              </ListItemButton>
+            ))}
+          </List>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setShowMoveDialog(false)}>Cerrar</Button>

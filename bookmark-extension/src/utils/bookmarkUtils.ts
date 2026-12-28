@@ -32,6 +32,39 @@ export const getFaviconUrl = (url: string): string => {
   }
 };
 
+export const getBookmarkDomain = (url: string): string | null => {
+  try {
+    return new URL(url).hostname.replace(/^www\./i, "");
+  } catch {
+    return null;
+  }
+};
+
+const toIsoDate = (dateAdded: number | undefined): string => {
+  if (!dateAdded) return "";
+  const milliseconds = dateAdded > 1e12 ? dateAdded : dateAdded * 1000;
+  const date = new Date(milliseconds);
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString();
+};
+
+const toBookmark = (
+  node: chrome.bookmarks.BookmarkTreeNode,
+  folderName = "",
+): Bookmark => ({
+  id: node.id,
+  title: node.title || "Sin título",
+  url: node.url || "",
+  folderId: node.parentId || "",
+  folderPath: "",
+  folderName,
+  dateAdded: toIsoDate(node.dateAdded),
+  isViewed: false,
+  faviconUrl: getFaviconUrl(node.url || ""),
+  categories: [],
+  favoriteType: detectFavoriteType(node.url || ""),
+  isDead: false,
+});
+
 /** Count bookmarks (leaf nodes) inside a folder recursively */
 const countBookmarksInNode = (
   node: chrome.bookmarks.BookmarkTreeNode,
@@ -88,24 +121,7 @@ export const getBookmarksFromFolder = (
 
   for (const child of node.children) {
     if (child.url) {
-      bookmarks.push({
-        id: child.id,
-        title: child.title || "Sin título",
-        url: child.url,
-        folderId: child.parentId || "",
-        folderPath: "",
-        folderName: node.title || "",
-        dateAdded: child.dateAdded
-          ? new Date(
-              child.dateAdded > 1e12 ? child.dateAdded : child.dateAdded * 1000,
-            ).toISOString()
-          : new Date().toISOString(),
-        isViewed: false,
-        faviconUrl: getFaviconUrl(child.url),
-        categories: [],
-        favoriteType: detectFavoriteType(child.url),
-        isDead: false,
-      });
+      bookmarks.push(toBookmark(child, node.title || ""));
     }
   }
 
@@ -119,24 +135,7 @@ export const getAllBookmarksRecursive = (
   const bookmarks: Bookmark[] = [];
   for (const node of nodes) {
     if (node.url) {
-      bookmarks.push({
-        id: node.id,
-        title: node.title || "Sin título",
-        url: node.url,
-        folderId: node.parentId || "",
-        folderPath: "",
-        folderName: "",
-        dateAdded: node.dateAdded
-          ? new Date(
-              node.dateAdded > 1e12 ? node.dateAdded : node.dateAdded * 1000,
-            ).toISOString()
-          : "",
-        isViewed: false,
-        faviconUrl: getFaviconUrl(node.url),
-        categories: [],
-        favoriteType: detectFavoriteType(node.url),
-        isDead: false,
-      });
+      bookmarks.push(toBookmark(node));
     }
     if (node.children) {
       bookmarks.push(...getAllBookmarksRecursive(node.children));
@@ -187,6 +186,43 @@ export const getNodeById = (
     }
   }
   return null;
+};
+
+export const getBookmarkIdsInSubtree = (
+  node: chrome.bookmarks.BookmarkTreeNode,
+): Set<string> => {
+  const ids = new Set<string>();
+  const collect = (current: chrome.bookmarks.BookmarkTreeNode) => {
+    if (current.url) {
+      ids.add(current.id);
+      return;
+    }
+    current.children?.forEach(collect);
+  };
+  collect(node);
+  return ids;
+};
+
+export const getFolderMenuItems = (
+  nodes: chrome.bookmarks.BookmarkTreeNode[],
+): { id: string; title: string; level: number }[] => {
+  const items: { id: string; title: string; level: number }[] = [];
+  const traverse = (
+    currentNodes: chrome.bookmarks.BookmarkTreeNode[],
+    level: number,
+  ) => {
+    currentNodes.forEach((node) => {
+      if (node.url) return;
+      items.push({
+        id: node.id,
+        title: node.title || "Sin nombre",
+        level,
+      });
+      if (node.children) traverse(node.children, level + 1);
+    });
+  };
+  traverse(nodes, 0);
+  return items;
 };
 
 export const getSortedCategories = (

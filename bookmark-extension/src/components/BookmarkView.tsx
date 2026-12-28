@@ -50,6 +50,12 @@ import {
   setPageSize,
 } from '../store/bookmarkSlice';
 import { ViewMode, SortOption, Bookmark } from '../types/bookmark';
+import {
+  getBookmarkDomain,
+  getBookmarkIdsInSubtree,
+  getFolderMenuItems,
+  getNodeById,
+} from '../utils/bookmarkUtils';
 
 interface SubFolder {
   id: string;
@@ -85,12 +91,12 @@ const BookmarkView: React.FC = () => {
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    dispatch(fetchTreeAndBookmarks());
-    dispatch(fetchCategories());
-    setTimeout(() => {
-      setRefreshing(false);
-      setShowRefreshSnackbar(true);
-    }, 1000);
+    await Promise.all([
+      dispatch(fetchTreeAndBookmarks()),
+      dispatch(fetchCategories()),
+    ]);
+    setRefreshing(false);
+    setShowRefreshSnackbar(true);
   };
 
   const handleSortChange = (e: SelectChangeEvent) => {
@@ -105,24 +111,9 @@ const BookmarkView: React.FC = () => {
     dispatch(setPageSize(Number(e.target.value)));
   };
 
-  // Buscar un nodo por ID en el árbol
-  const findNodeById = (
-    nodes: chrome.bookmarks.BookmarkTreeNode[],
-    targetId: string
-  ): chrome.bookmarks.BookmarkTreeNode | null => {
-    for (const node of nodes) {
-      if (node.id === targetId) return node;
-      if (node.children) {
-        const found = findNodeById(node.children, targetId);
-        if (found) return found;
-      }
-    }
-    return null;
-  };
-
   // Obtener subcarpetas de la carpeta actual
   const currentSubFolders = useMemo((): SubFolder[] => {
-    const node = findNodeById(rawTree, currentFolderId);
+    const node = getNodeById(rawTree, currentFolderId);
     if (!node || !node.children) return [];
     return node.children
       .filter((child) => !child.url)
@@ -134,25 +125,9 @@ const BookmarkView: React.FC = () => {
 
   // Obtener TODOS los bookmarks de la carpeta actual + subcarpetas anidadas
   const folderBookmarks = useMemo((): Bookmark[] => {
-    const node = findNodeById(rawTree, currentFolderId);
+    const node = getNodeById(rawTree, currentFolderId);
     if (!node) return bookmarks;
-
-    // Recolectar todos los IDs de bookmarks de la carpeta actual + anidadas
-    const bookmarkIds = new Set<string>();
-    const collectIds = (childNodes: chrome.bookmarks.BookmarkTreeNode[]) => {
-      for (const child of childNodes) {
-        if (child.url) {
-          bookmarkIds.add(child.id);
-        } else if (child.children) {
-          collectIds(child.children);
-        }
-      }
-    };
-    if (node.children) {
-      collectIds(node.children);
-    }
-
-    // Filtrar del slice (que ya tiene TODOS los bookmarks enriquecidos)
+    const bookmarkIds = getBookmarkIdsInSubtree(node);
     const result = bookmarks.filter((bm) => bookmarkIds.has(bm.id));
     return result.length > 0 ? result : bookmarks;
   }, [rawTree, currentFolderId, bookmarks]);
@@ -174,12 +149,7 @@ const BookmarkView: React.FC = () => {
       // Filtrar por dominio seleccionado
       let matchesDomain = true;
       if (selectedDomain) {
-        try {
-          const domain = new URL(bookmark.url).hostname.replace('www.', '');
-          matchesDomain = domain === selectedDomain;
-        } catch {
-          matchesDomain = false;
-        }
+        matchesDomain = getBookmarkDomain(bookmark.url) === selectedDomain;
       }
 
       return matchesSearch && matchesDomain;
@@ -208,28 +178,7 @@ const BookmarkView: React.FC = () => {
 
   // Build folder menu items from raw tree
   const folderMenuItems = useMemo(() => {
-    const items: { id: string; title: string; level: number }[] = [];
-
-    const traverse = (
-      nodes: chrome.bookmarks.BookmarkTreeNode[],
-      level: number = 0
-    ) => {
-      for (const node of nodes) {
-        if (!node.url && node.children) {
-          items.push({
-            id: node.id,
-            title: node.title || 'Sin nombre',
-            level,
-          });
-          if (node.children) {
-            traverse(node.children, level + 1);
-          }
-        }
-      }
-    };
-
-    traverse(rawTree);
-    return items;
+    return getFolderMenuItems(rawTree);
   }, [rawTree]);
 
   // Ir a la barra de favoritos (raíz)
@@ -242,12 +191,8 @@ const BookmarkView: React.FC = () => {
   const topDomains = useMemo(() => {
     const domainCount = new Map<string, number>();
     for (const bm of folderBookmarks) {
-      try {
-        const domain = new URL(bm.url).hostname.replace('www.', '');
-        domainCount.set(domain, (domainCount.get(domain) || 0) + 1);
-      } catch {
-        // URL inválida, ignorar
-      }
+      const domain = getBookmarkDomain(bm.url);
+      if (domain) domainCount.set(domain, (domainCount.get(domain) || 0) + 1);
     }
     return Array.from(domainCount.entries())
       .sort((a, b) => b[1] - a[1])
@@ -523,7 +468,7 @@ const BookmarkView: React.FC = () => {
           <Grid container spacing={2}>
             {/* Carpetas primero */}
             {currentSubFolders.map((folder) => (
-              <Grid item xs={12} sm={6} md={4} lg={3} key={folder.id}>
+              <Grid item xs={12} sm={viewMode === 'grid' ? 6 : 12} md={viewMode === 'grid' ? 4 : 12} lg={viewMode === 'grid' ? 3 : 12} key={folder.id}>
                 <FolderCard
                   folderId={folder.id}
                   folderName={folder.title}
@@ -550,7 +495,7 @@ const BookmarkView: React.FC = () => {
               </Grid>
             ) : (
               paginatedBookmarks.map((bookmark) => (
-                <Grid item xs={12} sm={6} md={4} lg={3} key={bookmark.id}>
+                <Grid item xs={12} sm={viewMode === 'grid' ? 6 : 12} md={viewMode === 'grid' ? 4 : 12} lg={viewMode === 'grid' ? 3 : 12} key={bookmark.id}>
                   <BookmarkCard bookmark={bookmark} />
                 </Grid>
               ))
