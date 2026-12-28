@@ -8,7 +8,6 @@ import {
   Tooltip,
   Chip,
   Button,
-  Snackbar,
   useTheme,
   alpha,
   TextField,
@@ -22,7 +21,6 @@ import {
 } from '@mui/material';
 import {
   Visibility,
-  ContentCopy,
   Edit,
   DriveFileMove,
   Delete,
@@ -32,7 +30,7 @@ import {
   Close,
 } from '@mui/icons-material';
 import { Bookmark } from '../types/bookmark';
-import { truncateUrl, getSortedCategories } from '../utils/bookmarkUtils';
+import { getNodeById, getSortedCategories } from '../utils/bookmarkUtils';
 import {
   fetchVideoPageMetadata,
   getThumbnailData,
@@ -89,18 +87,25 @@ const formatVideoDuration = (duration: number): string => {
     : `${twoDigits(minutes)}:${twoDigits(seconds)}`;
 };
 
+const URL_DISPLAY_LIMIT = 60;
+const TITLE_DISPLAY_LIMIT = 40;
+
 const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark, thumbnailRules, iframeDomains }) => {
   const theme = useTheme();
   const dispatch = useAppDispatch();
   const { categories, rawTree } = useAppSelector((state) => state.bookmarks);
   const folders = useMemo(() => getFolderMenuItems(rawTree), [rawTree]);
+  const bookmarkFolderName = useMemo(
+    () => getNodeById(rawTree, bookmark.folderId)?.title || bookmark.folderName || 'Sin carpeta',
+    [rawTree, bookmark.folderId, bookmark.folderName],
+  );
 
 
-  const [showSnackbar, setShowSnackbar] = useState(false);
-  const [snackbarMessage, setSnackbarMessage] = useState('');
   const [showCategoryDialog, setShowCategoryDialog] = useState(false);
   const [showMoveDialog, setShowMoveDialog] = useState(false);
   const [showEditDialog, setShowEditDialog] = useState(false);
+  const [titleExpanded, setTitleExpanded] = useState(false);
+  const [urlExpanded, setUrlExpanded] = useState(false);
   const [editTitle, setEditTitle] = useState(bookmark.title);
   const thumbData = useMemo(
     () => getThumbnailData(bookmark.url, thumbnailRules, iframeDomains),
@@ -117,17 +122,6 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark, thumbnailRules, i
     externalEmbedMetadata?.url === videoMetadataKey
       ? externalEmbedMetadata
       : null;
-
-  const handleCopyUrl = async () => {
-    try {
-      await navigator.clipboard.writeText(bookmark.url);
-      setSnackbarMessage('URL copiada al portapapeles');
-      setShowSnackbar(true);
-    } catch {
-      setSnackbarMessage('Error al copiar URL');
-      setShowSnackbar(true);
-    }
-  };
 
   const handleToggleViewed = () => {
     // Solo marcar como visto, no hacer toggle
@@ -498,57 +492,74 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark, thumbnailRules, i
 
         <CardContent sx={{ pt: 4, px: 2, pb: 2 }}>
           {/* Title */}
-          <Typography
-            variant="subtitle1"
-            sx={{
-              fontWeight: 600,
-              mb: 1,
-              lineHeight: 1.3,
-              display: '-webkit-box',
-              WebkitLineClamp: 2,
-              WebkitBoxOrient: 'vertical',
-              overflow: 'hidden',
-            }}
-            title={bookmark.title}
-          >
-            {bookmark.title}
-          </Typography>
+          <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.5, mb: 1 }}>
+            <Typography
+              variant="subtitle1"
+              sx={{
+                fontWeight: 600,
+                lineHeight: 1.3,
+                flex: 1,
+                minWidth: 0,
+                whiteSpace: titleExpanded ? 'normal' : 'nowrap',
+                overflow: titleExpanded ? 'visible' : 'hidden',
+                textOverflow: titleExpanded ? 'clip' : 'ellipsis',
+                overflowWrap: titleExpanded ? 'anywhere' : 'normal',
+              }}
+              title={bookmark.title}
+            >
+              {bookmark.title}
+            </Typography>
+            {bookmark.title.length > TITLE_DISPLAY_LIMIT && (
+              <Button
+                size="small"
+                aria-label={titleExpanded ? 'Ocultar título completo' : 'Mostrar título completo'}
+                onClick={() => setTitleExpanded((expanded) => !expanded)}
+                sx={{ minWidth: 28, p: 0, lineHeight: 1.2, flexShrink: 0 }}
+              >
+                {titleExpanded ? 'menos' : '...'}
+              </Button>
+            )}
+          </Box>
 
           {/* URL with expand/collapse - clic abre en nueva pestaña */}
           <Box sx={{ mb: 1.5 }}>
             <Tooltip title="Clic para abrir en nueva pestaña">
-              <Typography
-                variant="caption"
-                color="primary"
-                onClick={() => {
-                  chrome.tabs.create({ url: bookmark.url });
-                  // Marcar como visto al abrir
-                  if (!bookmark.isViewed) {
-                    handleToggleViewed();
-                  }
-                }}
-                sx={{
-                  cursor: 'pointer',
-                  wordBreak: 'break-all',
-                  display: 'block',
-                  '&:hover': {
-                    textDecoration: 'underline',
-                  },
-                }}
-              >
-                {truncateUrl(bookmark.url)}
-              </Typography>
+              <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.5 }}>
+                <Typography
+                  variant="caption"
+                  color="primary"
+                  onClick={() => {
+                    chrome.tabs.create({ url: bookmark.url });
+                    if (!bookmark.isViewed) {
+                      handleToggleViewed();
+                    }
+                  }}
+                  sx={{
+                    cursor: 'pointer',
+                    wordBreak: 'break-all',
+                    flex: 1,
+                    minWidth: 0,
+                    '&:hover': {
+                      textDecoration: 'underline',
+                    },
+                  }}
+                >
+                  {urlExpanded || bookmark.url.length <= URL_DISPLAY_LIMIT
+                    ? bookmark.url
+                    : bookmark.url.slice(0, URL_DISPLAY_LIMIT)}
+                </Typography>
+                {bookmark.url.length > URL_DISPLAY_LIMIT && (
+                  <Button
+                    size="small"
+                    aria-label={urlExpanded ? 'Ocultar URL completa' : 'Mostrar URL completa'}
+                    onClick={() => setUrlExpanded((expanded) => !expanded)}
+                    sx={{ minWidth: 28, p: 0, lineHeight: 1.2, flexShrink: 0 }}
+                  >
+                    {urlExpanded ? 'menos' : '...'}
+                  </Button>
+                )}
+              </Box>
             </Tooltip>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-              <Tooltip title="Copiar URL">
-                <IconButton size="small" onClick={handleCopyUrl} sx={{ p: 0.3 }}>
-                  <ContentCopy sx={{ fontSize: 14 }} />
-                </IconButton>
-              </Tooltip>
-              <Typography variant="caption" color="text.secondary">
-                Copiar
-              </Typography>
-            </Box>
           </Box>
 
           {/* Miniatura o Embed */}
@@ -616,6 +627,7 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark, thumbnailRules, i
                     url={bookmark.url}
                     title={bookmark.title}
                     faviconUrl={bookmark.faviconUrl}
+                    onOpen={handleToggleViewed}
                   />
                 )}
               </Box>
@@ -680,18 +692,21 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark, thumbnailRules, i
           {thumbData.type === 'image' && thumbData.imageUrl && (
             <Box sx={{ mb: 1.5 }}>
               <Box
-                onClick={() => window.open(bookmark.url, '_blank')}
+                component="a"
+                href={bookmark.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={handleToggleViewed}
                 sx={{
                   position: 'relative',
                   width: '100%',
-                  height: 200,
+                  paddingBottom: '56.25%',
                   borderRadius: 1,
                   overflow: 'hidden',
                   cursor: 'pointer',
+                  display: 'block',
+                  textDecoration: 'none',
                   backgroundColor: '#000',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
                   '&:hover .img-overlay': { opacity: 1 },
                 }}
               >
@@ -699,6 +714,9 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark, thumbnailRules, i
                   src={thumbData.imageUrl}
                   alt={bookmark.title}
                   style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
                     width: '100%',
                     height: '100%',
                     objectFit: 'contain',
@@ -737,6 +755,7 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark, thumbnailRules, i
                 url={bookmark.url}
                 title={bookmark.title}
                 faviconUrl={bookmark.faviconUrl}
+                onOpen={handleToggleViewed}
               />
             </Box>
           )}
@@ -744,6 +763,9 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark, thumbnailRules, i
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, alignItems: 'center', mb: 1 }}>
             <Typography variant="caption" color="text.secondary">
               📅 {formatDate(bookmark.dateAdded)}
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              📁 {bookmarkFolderName}
             </Typography>
             <Chip
               label={bookmark.favoriteType === 'auto' ? '⚡ Auto' : '✋ Manual'}
@@ -984,14 +1006,6 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark, thumbnailRules, i
         </DialogActions>
       </Dialog>
 
-      {/* Snackbar */}
-      <Snackbar
-        open={showSnackbar}
-        autoHideDuration={2000}
-        onClose={() => setShowSnackbar(false)}
-        message={snackbarMessage}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
-      />
     </>
   );
 };

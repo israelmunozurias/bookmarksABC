@@ -13,6 +13,7 @@ interface WebsitePreviewProps {
   url: string;
   title: string;
   faviconUrl?: string;
+  onOpen?: () => void;
 }
 
 interface PreviewState {
@@ -29,7 +30,7 @@ const initialState: PreviewState = {
   error: null,
 };
 
-const WebsitePreview: React.FC<WebsitePreviewProps> = ({ url, title, faviconUrl }) => {
+const WebsitePreview: React.FC<WebsitePreviewProps> = ({ url, title, faviconUrl, onOpen }) => {
   const [preview, setPreview] = useState<PreviewState>(initialState);
 
   useEffect(() => {
@@ -118,7 +119,7 @@ const WebsitePreview: React.FC<WebsitePreviewProps> = ({ url, title, faviconUrl 
       sx={{
         position: 'relative',
         width: '100%',
-        height: 200,
+        aspectRatio: '12 / 7',
         overflow: 'hidden',
         borderRadius: 1,
         backgroundColor: '#f1f2f6',
@@ -126,11 +127,22 @@ const WebsitePreview: React.FC<WebsitePreviewProps> = ({ url, title, faviconUrl 
     >
       {preview.imageUrl ? (
         <Box
-          component="img"
-          src={preview.imageUrl}
-          alt={preview.pageTitle || title}
-          sx={{ width: '100%', height: '100%', display: 'block', objectFit: 'cover' }}
-        />
+          component="a"
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={onOpen}
+          aria-label={`Abrir ${preview.pageTitle || title} en una pestaña nueva`}
+          sx={{ display: 'block', width: '100%', height: '100%', cursor: 'pointer' }}
+        >
+          <Box
+            component="img"
+            src={preview.imageUrl}
+            alt={preview.pageTitle || title}
+            onError={() => setPreview((current) => ({ ...current, imageUrl: null }))}
+            sx={{ width: '100%', height: '100%', display: 'block', objectFit: 'cover' }}
+          />
+        </Box>
       ) : (
         <Box
           sx={{
@@ -167,7 +179,7 @@ const WebsitePreview: React.FC<WebsitePreviewProps> = ({ url, title, faviconUrl 
           )}
           {preview.status === 'ready' && !preview.imageUrl && (
             <Typography variant="caption">
-              El sitio no comparte una imagen de vista previa.
+              No se encontró una imagen de vista previa en la página.
             </Typography>
           )}
         </Box>

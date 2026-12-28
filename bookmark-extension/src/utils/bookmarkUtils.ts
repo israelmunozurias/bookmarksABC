@@ -1,4 +1,5 @@
 import { Bookmark, Category, FolderNode } from "../types/bookmark";
+import { getDomain } from "tldts";
 
 const AUTO_TYPE_RULES: { pattern: RegExp; type: "manual" | "auto" }[] = [
   { pattern: /youtube\.com/i, type: "auto" },
@@ -35,6 +36,16 @@ export const getFaviconUrl = (url: string): string => {
 export const getBookmarkDomain = (url: string): string | null => {
   try {
     return new URL(url).hostname.replace(/^www\./i, "");
+  } catch {
+    return null;
+  }
+};
+
+export const getBaseDomain = (url: string): string | null => {
+  try {
+    const hostname = new URL(url).hostname;
+    return getDomain(hostname, { allowPrivateDomains: true }) ??
+      hostname.replace(/^www\./i, "");
   } catch {
     return null;
   }

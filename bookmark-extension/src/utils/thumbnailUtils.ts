@@ -211,11 +211,145 @@ const getMetaContent = (
 ): string | null => {
   for (const property of properties) {
     const content = document
-      .querySelector<HTMLMetaElement>(`meta[property="${property}"]`)
+      .querySelector<HTMLMetaElement>(
+        `meta[property="${property}"], meta[name="${property}"], meta[itemprop="${property}"]`,
+      )
       ?.content.trim();
     if (content) return content;
   }
   return null;
+};
+
+const normalizeImageUrl = (source: string | null, baseUrl: URL): string | null => {
+  if (!source?.trim() || source.trim().startsWith('data:')) return null;
+  try {
+    const imageUrl = new URL(source.trim(), baseUrl);
+    return imageUrl.protocol === 'http:' || imageUrl.protocol === 'https:'
+      ? imageUrl.href
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+const collectStructuredImages = (value: unknown, images: string[]): void => {
+  if (Array.isArray(value)) {
+    value.forEach((item) => collectStructuredImages(item, images));
+    return;
+  }
+  if (!value || typeof value !== 'object') return;
+
+  for (const [key, nestedValue] of Object.entries(value as Record<string, unknown>)) {
+    const normalizedKey = key.toLowerCase();
+    if (
+      normalizedKey === 'image' ||
+      normalizedKey === 'thumbnailurl' ||
+      normalizedKey === 'primaryimageofpage' ||
+      normalizedKey === 'contenturl'
+    ) {
+      if (typeof nestedValue === 'string') {
+        images.push(nestedValue);
+      } else if (Array.isArray(nestedValue)) {
+        nestedValue.forEach((item) => {
+          if (typeof item === 'string') images.push(item);
+          else if (item && typeof item === 'object') {
+            const imageObject = item as Record<string, unknown>;
+            if (typeof imageObject.url === 'string') images.push(imageObject.url);
+            if (typeof imageObject.contentUrl === 'string') images.push(imageObject.contentUrl);
+          }
+        });
+      } else if (nestedValue && typeof nestedValue === 'object') {
+        const imageObject = nestedValue as Record<string, unknown>;
+        if (typeof imageObject.url === 'string') images.push(imageObject.url);
+        if (typeof imageObject.contentUrl === 'string') images.push(imageObject.contentUrl);
+      }
+    } else {
+      collectStructuredImages(nestedValue, images);
+    }
+  }
+};
+
+const getSrcsetCandidate = (srcset: string | null): string | null => {
+  if (!srcset) return null;
+  const candidates = srcset
+    .split(',')
+    .map((item) => {
+      const [source, descriptor] = item.trim().split(/\s+/, 2);
+      const size = descriptor?.match(/^(\d+(?:\.\d+)?)(?:w|x)$/)?.[1];
+      return { source, size: size ? Number(size) : 0 };
+    })
+    .filter((candidate) => candidate.source && !candidate.source.startsWith('data:'))
+    .sort((a, b) => b.size - a.size);
+  return candidates[0]?.source ?? null;
+};
+
+const findPageThumbnail = (document: Document, pageUrl: URL): string | null => {
+  const declaredImages = [
+    getMetaContent(document, ['og:image', 'og:image:url', 'og:image:secure_url']),
+    getMetaContent(document, ['twitter:image', 'twitter:image:src']),
+    getMetaContent(document, ['image_src']),
+    getMetaContent(document, ['video:thumbnail', 'og:video:thumbnail']),
+    document.querySelector<HTMLLinkElement>('link[rel~="image_src"]')?.getAttribute('href') ?? null,
+  ];
+
+  const structuredImages: string[] = [];
+  document
+    .querySelectorAll('script[type="application/ld+json"]')
+    .forEach((script) => {
+      try {
+        collectStructuredImages(JSON.parse(script.textContent || ''), structuredImages);
+      } catch {
+        // Ignore invalid structured data and continue with other image sources.
+      }
+    });
+
+  const videoPosters = Array.from(document.querySelectorAll('video[poster]'))
+    .map((video) => video.getAttribute('poster'))
+    .filter((poster): poster is string => Boolean(poster));
+  const prioritizedImages = [...declaredImages, ...structuredImages, ...videoPosters]
+    .map((source) => normalizeImageUrl(source, pageUrl))
+    .find((source): source is string => Boolean(source));
+  if (prioritizedImages) return prioritizedImages;
+
+  const imageCandidates = Array.from(document.querySelectorAll('img')).flatMap((image, index) => {
+    const pictureSrcset = image.closest('picture')?.querySelector('source[srcset]')?.getAttribute('srcset') ?? null;
+    const source =
+      image.getAttribute('data-src') ||
+      image.getAttribute('data-lazy-src') ||
+      image.getAttribute('data-original') ||
+      image.getAttribute('data-image') ||
+      getSrcsetCandidate(image.getAttribute('data-lazy-srcset')) ||
+      getSrcsetCandidate(image.getAttribute('data-srcset')) ||
+      getSrcsetCandidate(image.getAttribute('srcset')) ||
+      getSrcsetCandidate(pictureSrcset) ||
+      image.getAttribute('src');
+    const url = normalizeImageUrl(source, pageUrl);
+    if (!url) return [];
+
+    const width = parsePositiveInteger(image.getAttribute('width')) ?? 0;
+    const height = parsePositiveInteger(image.getAttribute('height')) ?? 0;
+    const descriptor = [
+      url,
+      image.getAttribute('alt') ?? '',
+      image.getAttribute('class') ?? '',
+      image.getAttribute('id') ?? '',
+    ].join(' ');
+    const isDecorative = /logo|avatar|icon|sprite|spinner|placeholder|tracking|pixel|favicon/i.test(
+      descriptor,
+    );
+    const area = width * height;
+    const isTooSmall = (width > 0 && width < 100) || (height > 0 && height < 70);
+    const hasPreviewHint = /thumbnail|preview|poster|cover|featured|hero/i.test(descriptor);
+
+    return [{
+      url,
+      score: (hasPreviewHint ? 1_000_000 : 0) + Math.min(area, 900_000) - (isDecorative ? 2_000_000 : 0) - (isTooSmall ? 1_000_000 : 0),
+      index,
+    }];
+  });
+
+  imageCandidates.sort((a, b) => b.score - a.score || a.index - b.index);
+  return imageCandidates[0]?.url ?? null;
 };
 
 const parsePositiveInteger = (value: string | null): number | null => {
@@ -239,20 +373,23 @@ export async function fetchVideoPageMetadata(
 
   const html = await response.text();
   const document = new DOMParser().parseFromString(html, "text/html");
+  const pageUrl = new URL(response.url || url.href);
   const rawDuration = getMetaContent(document, [
     "video:duration",
     "og:video:duration",
   ]);
   const parsedDuration = rawDuration === null ? Number.NaN : Number(rawDuration);
-  const rawThumbnail = getMetaContent(document, ["og:image"]);
 
   return {
-    title: getMetaContent(document, ["og:title"]),
+    title:
+      getMetaContent(document, ["og:title", "twitter:title"]) ??
+      document.querySelector("title")?.textContent?.trim() ??
+      null,
     duration:
       Number.isFinite(parsedDuration) && parsedDuration >= 0
         ? parsedDuration
         : null,
-    thumbnail: rawThumbnail ? new URL(rawThumbnail, url).href : null,
+    thumbnail: findPageThumbnail(document, pageUrl),
     width: parsePositiveInteger(
       getMetaContent(document, ["og:video:width"]),
     ),

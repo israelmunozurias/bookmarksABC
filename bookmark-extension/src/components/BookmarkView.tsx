@@ -1,7 +1,8 @@
-import React, { Suspense, useEffect, useState, useMemo } from 'react';
+import React, { Suspense, useEffect, useState, useMemo, useRef } from 'react';
 import {
   Box,
   Typography,
+  Button,
   TextField,
   InputAdornment,
   ToggleButtonGroup,
@@ -25,6 +26,10 @@ import {
   Chip,
   Tabs,
   Tab,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
 } from '@mui/material';
 import {
   Search,
@@ -39,6 +44,7 @@ import {
   ExpandMore,
   ExpandLess,
   Language,
+  LinkOff,
 } from '@mui/icons-material';
 import BookmarkCard from './BookmarkCard';
 import FolderCard from './FolderCard';
@@ -59,6 +65,11 @@ import {
   saveThumbnailRules,
 } from '../utils/chromeStorage';
 import {
+  checkDomainAvailability,
+  checkUrlAvailability,
+} from '../utils/urlAvailability';
+import {
+  getBaseDomain,
   getBookmarkDomain,
   getBookmarkIdsInSubtree,
   getFolderMenuItems,
@@ -70,6 +81,11 @@ const ThumbnailRulesView = React.lazy(() => import('./ThumbnailRulesView'));
 interface SubFolder {
   id: string;
   title: string;
+}
+
+interface DomainCheckResult {
+  domain: string;
+  url: string;
 }
 
 const BookmarkView: React.FC = () => {
@@ -93,12 +109,30 @@ const BookmarkView: React.FC = () => {
   const [folderMenuAnchor, setFolderMenuAnchor] = useState<null | HTMLElement>(null);
   const [showAllDomains, setShowAllDomains] = useState(false);
   const [selectedDomain, setSelectedDomain] = useState<string | null>(null);
+  const [showUnavailableOnly, setShowUnavailableOnly] = useState(false);
+  const [unavailableBookmarkIds, setUnavailableBookmarkIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [unverifiedUrlCount, setUnverifiedUrlCount] = useState(0);
+  const [checkingUrls, setCheckingUrls] = useState(false);
+  const [checkProgress, setCheckProgress] = useState({ completed: 0, total: 0 });
+  const [urlCheckError, setUrlCheckError] = useState<string | null>(null);
+  const checkRunId = useRef(0);
+  const [checkingDomains, setCheckingDomains] = useState(false);
+  const [domainCheckProgress, setDomainCheckProgress] = useState({ completed: 0, total: 0 });
+  const [showDomainCheckResults, setShowDomainCheckResults] = useState(false);
+  const [inactiveDomains, setInactiveDomains] = useState<DomainCheckResult[]>([]);
+  const [unverifiedDomains, setUnverifiedDomains] = useState<DomainCheckResult[]>([]);
+  const [domainCheckError, setDomainCheckError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState(0);
   const [thumbnailRules, setThumbnailRules] = useState<ThumbnailRule[]>(
     DEFAULT_THUMBNAIL_RULES.map((rule) => ({ ...rule })),
   );
   const [thumbnailRulesError, setThumbnailRulesError] = useState<string | null>(null);
-  const hasActiveFilter = searchQuery.trim().length > 0 || selectedDomain !== null;
+  const hasActiveFilter =
+    searchQuery.trim().length > 0 ||
+    selectedDomain !== null ||
+    showUnavailableOnly;
 
   useEffect(() => {
     dispatch(fetchTreeAndBookmarks());
@@ -125,6 +159,13 @@ const BookmarkView: React.FC = () => {
 
   useEffect(() => {
     setSelectedDomain(null);
+    setShowUnavailableOnly(false);
+    setUnavailableBookmarkIds(new Set());
+    setUnverifiedUrlCount(0);
+    setCheckingUrls(false);
+    setCheckProgress({ completed: 0, total: 0 });
+    setUrlCheckError(null);
+    checkRunId.current += 1;
   }, [currentFolderId]);
 
   const handleRefresh = async () => {
@@ -168,6 +209,9 @@ const BookmarkView: React.FC = () => {
     const bookmarkIds = getBookmarkIdsInSubtree(node);
     return bookmarks.filter((bm) => bookmarkIds.has(bm.id));
   }, [rawTree, currentFolderId, bookmarks]);
+  const unavailableCount = folderBookmarks.filter(
+    (bookmark) => bookmark.isDead || unavailableBookmarkIds.has(bookmark.id),
+  ).length;
 
   // Filter and sort bookmarks
   const filteredBookmarks = useMemo(() => {
@@ -189,7 +233,12 @@ const BookmarkView: React.FC = () => {
         matchesDomain = getBookmarkDomain(bookmark.url) === selectedDomain;
       }
 
-      return matchesSearch && matchesDomain;
+      const matchesUnavailable =
+        !showUnavailableOnly ||
+        bookmark.isDead ||
+        unavailableBookmarkIds.has(bookmark.id);
+
+      return matchesSearch && matchesDomain && matchesUnavailable;
     });
 
     filtered.sort((a, b) => {
@@ -204,7 +253,17 @@ const BookmarkView: React.FC = () => {
     });
 
     return filtered;
-  }, [bookmarks, currentFolderId, folderBookmarks, hasActiveFilter, searchQuery, sortOption, selectedDomain]);
+  }, [
+    bookmarks,
+    currentFolderId,
+    folderBookmarks,
+    hasActiveFilter,
+    searchQuery,
+    sortOption,
+    selectedDomain,
+    showUnavailableOnly,
+    unavailableBookmarkIds,
+  ]);
 
   const visibleSubFolders = hasActiveFilter ? [] : currentSubFolders;
 
@@ -246,6 +305,174 @@ const BookmarkView: React.FC = () => {
       setSelectedDomain(null);
     } else {
       setSelectedDomain(domain);
+    }
+  };
+
+  const handleUnavailableFilterClick = async () => {
+    if (showUnavailableOnly) {
+      setShowUnavailableOnly(false);
+      dispatch(setCurrentPage(1));
+      return;
+    }
+
+    const runId = ++checkRunId.current;
+    setCheckingUrls(true);
+    setShowUnavailableOnly(false);
+    setUrlCheckError(null);
+    setUnverifiedUrlCount(0);
+
+    const unavailableIds = new Set(
+      folderBookmarks.filter((bookmark) => bookmark.isDead).map((bookmark) => bookmark.id),
+    );
+    const origins = new Set<string>();
+    const urlsToCheck: Bookmark[] = [];
+    let unverifiedCount = 0;
+
+    for (const bookmark of folderBookmarks) {
+      if (bookmark.isDead) continue;
+      try {
+        const url = new URL(bookmark.url);
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+          unverifiedCount += 1;
+          continue;
+        }
+        origins.add(`${url.origin}/*`);
+        urlsToCheck.push(bookmark);
+      } catch {
+        unavailableIds.add(bookmark.id);
+      }
+    }
+
+    setCheckProgress({ completed: 0, total: urlsToCheck.length });
+
+    try {
+      if (typeof chrome === 'undefined' || !chrome.permissions?.request) {
+        throw new Error('Abre el gestor desde la extensión instalada en Chrome.');
+      }
+      const requestedOrigins = Array.from(origins);
+      if (
+        requestedOrigins.length > 0 &&
+        !(await chrome.permissions.request({ origins: requestedOrigins }))
+      ) {
+        throw new Error('No se concedieron permisos para comprobar los dominios de esta carpeta.');
+      }
+      if (runId !== checkRunId.current) return;
+
+      let nextIndex = 0;
+      let completed = 0;
+      const checkWorker = async () => {
+        while (nextIndex < urlsToCheck.length) {
+          const bookmark = urlsToCheck[nextIndex++];
+          const availability = await checkUrlAvailability(bookmark.url);
+          if (availability === 'unavailable') unavailableIds.add(bookmark.id);
+          if (availability === 'unknown') unverifiedCount += 1;
+          completed += 1;
+          if (runId === checkRunId.current) {
+            setCheckProgress({ completed, total: urlsToCheck.length });
+          }
+        }
+      };
+
+      await Promise.all(
+        Array.from(
+          { length: Math.min(4, urlsToCheck.length) },
+          () => checkWorker(),
+        ),
+      );
+      if (runId !== checkRunId.current) return;
+
+      setUnavailableBookmarkIds(unavailableIds);
+      setUnverifiedUrlCount(unverifiedCount);
+      setShowUnavailableOnly(true);
+      dispatch(setCurrentPage(1));
+    } catch (checkError) {
+      if (runId === checkRunId.current) {
+        setUrlCheckError(
+          checkError instanceof Error
+            ? checkError.message
+            : 'No se pudieron comprobar las URL de esta carpeta.',
+        );
+      }
+    } finally {
+      if (runId === checkRunId.current) setCheckingUrls(false);
+    }
+  };
+
+  const handleCheckDomains = async () => {
+    if (showUnavailableOnly) {
+      setShowUnavailableOnly(false);
+      dispatch(setCurrentPage(1));
+    }
+    setCheckingDomains(true);
+    setShowDomainCheckResults(false);
+    setInactiveDomains([]);
+    setUnverifiedDomains([]);
+    setDomainCheckError(null);
+
+    const uniqueDomains = new Map<string, DomainCheckResult>();
+    for (const bookmark of bookmarks) {
+      const domain = getBaseDomain(bookmark.url);
+      if (!domain) continue;
+      try {
+        const parsedUrl = new URL(bookmark.url);
+        if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') continue;
+        const currentDomain = uniqueDomains.get(domain);
+        if (!currentDomain || parsedUrl.protocol === 'https:') {
+          uniqueDomains.set(domain, {
+            domain,
+            url: `${parsedUrl.protocol}//${domain}/`,
+          });
+        }
+      } catch {
+        continue;
+      }
+    }
+
+    const domains = Array.from(uniqueDomains.values());
+    setDomainCheckProgress({ completed: 0, total: domains.length });
+
+    try {
+      if (domains.length > 0) {
+        if (typeof chrome === 'undefined' || !chrome.permissions?.request) {
+          throw new Error('Abre el gestor desde la extensión instalada en Chrome.');
+        }
+
+        const origins = domains.map(({ url }) => `${new URL(url).origin}/*`);
+        const granted = await chrome.permissions.request({ origins });
+        if (!granted) {
+          throw new Error('No se concedieron permisos para comprobar los dominios.');
+        }
+      }
+
+      let nextIndex = 0;
+      let completed = 0;
+      const inactive: DomainCheckResult[] = [];
+      const unverified: DomainCheckResult[] = [];
+      const checkWorker = async () => {
+        while (nextIndex < domains.length) {
+          const domain = domains[nextIndex++];
+          const availability = await checkDomainAvailability(domain.url);
+          if (availability === 'unavailable') inactive.push(domain);
+          if (availability === 'unknown') unverified.push(domain);
+          completed += 1;
+          setDomainCheckProgress({ completed, total: domains.length });
+        }
+      };
+
+      await Promise.all(
+        Array.from({ length: Math.min(4, domains.length) }, () => checkWorker()),
+      );
+      setInactiveDomains(inactive);
+      setUnverifiedDomains(unverified);
+      setShowDomainCheckResults(true);
+    } catch (checkError) {
+      setDomainCheckError(
+        checkError instanceof Error
+          ? checkError.message
+          : 'No se pudieron comprobar los dominios.',
+      );
+    } finally {
+      setCheckingDomains(false);
     }
   };
 
@@ -387,12 +614,50 @@ const BookmarkView: React.FC = () => {
             </Select>
           </FormControl>
 
+          <Button
+            size="small"
+            variant={showUnavailableOnly ? 'contained' : 'outlined'}
+            startIcon={checkingUrls ? <CircularProgress size={16} /> : <LinkOff />}
+            onClick={() => void handleUnavailableFilterClick()}
+            disabled={checkingUrls || checkingDomains || loading}
+            sx={{ textTransform: 'none', whiteSpace: 'nowrap' }}
+          >
+            {checkingUrls
+              ? `Comprobando ${checkProgress.completed}/${checkProgress.total}`
+              : showUnavailableOnly
+                ? `Ver todos (${unavailableCount} caídas)`
+                : unavailableCount > 0
+                  ? `URLs caídas (${unavailableCount})`
+                  : 'URLs caídas'}
+          </Button>
+
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={checkingDomains ? <CircularProgress size={16} /> : <Language />}
+            onClick={() => void handleCheckDomains()}
+            disabled={checkingUrls || checkingDomains || loading}
+            title="Consulta una vez la raíz de cada dominio base entre todos los favoritos"
+            sx={{ textTransform: 'none', whiteSpace: 'nowrap' }}
+          >
+            {checkingDomains
+              ? `Comprobando dominios base ${domainCheckProgress.completed}/${domainCheckProgress.total}`
+              : 'Comprobar dominios base'}
+          </Button>
+
           <IconButton size="small" onClick={(e) => setFolderMenuAnchor(e.currentTarget)} sx={{ ml: 'auto' }}>
             <Folder />
           </IconButton>
 
         </Box>
       </Paper>
+      {urlCheckError && <Alert severity="error" sx={{ mb: 2 }}>{urlCheckError}</Alert>}
+      {showUnavailableOnly && unverifiedUrlCount > 0 && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          No se pudo determinar el estado del servidor para {unverifiedUrlCount} favorito(s).
+        </Alert>
+      )}
+      {domainCheckError && <Alert severity="error" sx={{ mb: 2 }}>{domainCheckError}</Alert>}
 
       {/* ═══════ BARRA DE DOMINIOS TOP ═══════ */}
       {topDomains.length > 0 && (
@@ -574,14 +839,18 @@ const BookmarkView: React.FC = () => {
               <Grid item xs={12}>
                 <Box sx={{ textAlign: 'center', py: 4 }}>
                   <Typography variant="h6" color="text.secondary">
-                    {hasActiveFilter
-                      ? 'No se encontraron favoritos con esos filtros'
-                      : 'Esta carpeta está vacía'}
+                    {showUnavailableOnly
+                      ? 'No se encontraron URLs caídas en esta carpeta'
+                      : hasActiveFilter
+                        ? 'No se encontraron favoritos con esos filtros'
+                        : 'Esta carpeta está vacía'}
                   </Typography>
                   <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                    {hasActiveFilter
-                      ? 'Prueba otros términos o quita el filtro de dominio'
-                      : 'Los marcadores de Chrome aparecerán aquí'}
+                    {showUnavailableOnly
+                      ? 'Se revisaron los favoritos de esta carpeta y sus subcarpetas'
+                      : hasActiveFilter
+                        ? 'Prueba otros términos o quita el filtro de dominio'
+                        : 'Los marcadores de Chrome aparecerán aquí'}
                   </Typography>
                 </Box>
               </Grid>
@@ -613,6 +882,57 @@ const BookmarkView: React.FC = () => {
           )}
         </>
       )}
+
+      <Dialog
+        open={showDomainCheckResults}
+        onClose={() => setShowDomainCheckResults(false)}
+        maxWidth="xs"
+        fullWidth
+        aria-labelledby="domain-check-results-title"
+      >
+        <DialogTitle id="domain-check-results-title">Dominios base caídos</DialogTitle>
+        <DialogContent dividers>
+          {domainCheckProgress.total === 0 ? (
+            <Typography>No hay dominios para comprobar.</Typography>
+          ) : inactiveDomains.length > 0 ? (
+            <>
+              <Typography variant="body2" sx={{ mb: 1 }}>
+                Dominios que no respondieron:
+              </Typography>
+              <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                {inactiveDomains.map(({ domain, url }) => (
+                  <Box component="li" key={domain}>
+                    <Typography
+                      component="a"
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      sx={{ color: 'primary.main', textDecoration: 'underline' }}
+                    >
+                      {domain}
+                    </Typography>
+                  </Box>
+                ))}
+              </Box>
+            </>
+          ) : unverifiedDomains.length > 0 ? (
+            <Typography>
+              No se pudo confirmar que haya dominios caídos. {unverifiedDomains.length} dominio(s)
+              no permitieron verificar su estado.
+            </Typography>
+          ) : (
+            <Typography>No se encontraron dominios caídos.</Typography>
+          )}
+          {inactiveDomains.length > 0 && unverifiedDomains.length > 0 && (
+            <Typography variant="body2" sx={{ mt: 1 }}>
+              No se pudo verificar el estado de {unverifiedDomains.length} dominio(s).
+            </Typography>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setShowDomainCheckResults(false)}>Cerrar</Button>
+        </DialogActions>
+      </Dialog>
 
       {/* Refresh snackbar */}
       <Snackbar
