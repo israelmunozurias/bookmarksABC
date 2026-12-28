@@ -33,7 +33,12 @@ import {
 } from '@mui/icons-material';
 import { Bookmark } from '../types/bookmark';
 import { truncateUrl, getSortedCategories } from '../utils/bookmarkUtils';
-import { getThumbnailData } from '../utils/thumbnailUtils';
+import {
+  fetchVideoPageMetadata,
+  getThumbnailData,
+  isDirectVideo,
+} from '../utils/thumbnailUtils';
+import type { VideoPageMetadata } from '../utils/thumbnailUtils';
 
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import {
@@ -50,6 +55,36 @@ interface BookmarkCardProps {
   bookmark: Bookmark;
 }
 
+interface VideoMetadata {
+  url: string;
+  duration: number;
+  width: number;
+  height: number;
+  unavailable?: boolean;
+}
+
+interface ExternalEmbedMetadata {
+  url: string;
+  status: 'loading' | 'loaded' | 'error' | 'permission-required';
+  metadata: VideoPageMetadata | null;
+  error: string | null;
+}
+
+const embedMetadataCache = new Map<string, VideoPageMetadata>();
+
+const formatVideoDuration = (duration: number): string => {
+  if (!Number.isFinite(duration) || duration < 0) return '';
+  const totalSeconds = Math.floor(duration);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const twoDigits = (value: number) => value.toString().padStart(2, '0');
+
+  return hours > 0
+    ? `${twoDigits(hours)}:${twoDigits(minutes)}:${twoDigits(seconds)}`
+    : `${twoDigits(minutes)}:${twoDigits(seconds)}`;
+};
+
 const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
   const theme = useTheme();
   const dispatch = useAppDispatch();
@@ -64,6 +99,17 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
   const [showEditDialog, setShowEditDialog] = useState(false);
   const [editTitle, setEditTitle] = useState(bookmark.title);
   const thumbData = useMemo(() => getThumbnailData(bookmark.url), [bookmark.url]);
+  const videoMetadataKey = thumbData.embedUrl ?? '';
+  const directVideo = Boolean(thumbData.embedUrl && isDirectVideo(thumbData.embedUrl));
+  const [videoMetadata, setVideoMetadata] = useState<VideoMetadata | null>(null);
+  const currentVideoMetadata =
+    videoMetadata?.url === videoMetadataKey ? videoMetadata : null;
+  const [externalEmbedMetadata, setExternalEmbedMetadata] =
+    useState<ExternalEmbedMetadata | null>(null);
+  const currentExternalEmbedMetadata =
+    externalEmbedMetadata?.url === videoMetadataKey
+      ? externalEmbedMetadata
+      : null;
 
   const handleCopyUrl = async () => {
     try {
@@ -89,6 +135,255 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
 
   const handleMoveToDead = () => {
     dispatch(moveToDeadFolder(bookmark.id));
+  };
+
+  const handleFetchEmbedMetadata = async (requestPermission = false) => {
+    if (!thumbData.embedUrl) return;
+
+    const url = new URL(thumbData.embedUrl);
+    const cachedMetadata = embedMetadataCache.get(url.href);
+    if (cachedMetadata) {
+      setExternalEmbedMetadata({
+        url: url.href,
+        status: 'loaded',
+        metadata: cachedMetadata,
+        error: null,
+      });
+      return;
+    }
+
+    setExternalEmbedMetadata({
+      url: url.href,
+      status: 'loading',
+      metadata: null,
+      error: null,
+    });
+
+    try {
+      if (
+        typeof chrome === 'undefined' ||
+        !chrome.runtime?.id ||
+        !chrome.permissions?.request
+      ) {
+        throw new Error('Abre el gestor desde la extensión instalada en Chrome');
+      }
+
+      const requestedPermissions = {
+        permissions: ['webNavigation'],
+        origins: ['https://*/*', 'http://*/*'],
+      };
+      const permissionGranted = requestPermission
+        ? await chrome.permissions.request(requestedPermissions)
+        : await chrome.permissions.contains(requestedPermissions);
+      if (!permissionGranted) {
+        setExternalEmbedMetadata({
+          url: url.href,
+          status: 'permission-required',
+          metadata: null,
+          error: null,
+        });
+        return;
+      }
+
+      const tab = await chrome.tabs.getCurrent();
+      if (typeof tab?.id !== 'number') {
+        throw new Error('No se pudo identificar la pestaña del gestor');
+      }
+
+      const normalizePath = (path: string) => path.replace(/\/+$/, '');
+      const frames = await chrome.webNavigation.getAllFrames({ tabId: tab.id });
+      const embedFrames = (frames ?? [])
+        .filter((frame) => {
+          try {
+            const frameUrl = new URL(frame.url);
+            return (
+              frameUrl.origin === url.origin &&
+              normalizePath(frameUrl.pathname) === normalizePath(url.pathname)
+            );
+          } catch {
+            return false;
+          }
+        });
+      const targetFrameIds = new Set(embedFrames.map((frame) => frame.frameId));
+      let foundChildFrame = true;
+      while (foundChildFrame) {
+        foundChildFrame = false;
+        for (const frame of frames ?? []) {
+          if (
+            targetFrameIds.has(frame.parentFrameId) &&
+            !targetFrameIds.has(frame.frameId)
+          ) {
+            targetFrameIds.add(frame.frameId);
+            foundChildFrame = true;
+          }
+        }
+      }
+      const frameIds = (frames ?? [])
+        .filter((frame) => targetFrameIds.has(frame.frameId) && !frame.errorOccurred)
+        .map((frame) => frame.frameId);
+
+      const frameResults = frameIds.length
+        ? await chrome.scripting.executeScript({
+            target: { tabId: tab.id, frameIds },
+            func: async () => {
+              const parseDuration = (value: unknown): number | null => {
+                if (typeof value === 'number') {
+                  return Number.isFinite(value) && value > 0 ? value : null;
+                }
+                if (typeof value !== 'string') return null;
+                const numeric = Number(value);
+                if (Number.isFinite(numeric) && numeric > 0) return numeric;
+                const iso = value.match(
+                  /^PT(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?$/i,
+                );
+                if (!iso) return null;
+                return (
+                  Number(iso[1] || 0) * 3600 +
+                  Number(iso[2] || 0) * 60 +
+                  Number(iso[3] || 0)
+                );
+              };
+
+              const parseDimension = (value: unknown): number | null => {
+                const parsed = Number.parseInt(String(value ?? ''), 10);
+                return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+              };
+
+              const readMetadata = () => {
+                const video = Array.from(document.querySelectorAll('video')).find(
+                  (element) => element.readyState >= 1,
+                );
+                const readMeta = (property: string) =>
+                  document.querySelector<HTMLMetaElement>(
+                    `meta[property="${property}"], meta[name="${property}"], meta[itemprop="${property}"]`,
+                  )?.content ?? null;
+
+                const videoObjects: Record<string, unknown>[] = [];
+                const collectVideoObjects = (value: unknown) => {
+                  if (Array.isArray(value)) {
+                    value.forEach(collectVideoObjects);
+                    return;
+                  }
+                  if (!value || typeof value !== 'object') return;
+                  const record = value as Record<string, unknown>;
+                  const type = record['@type'];
+                  if (
+                    (typeof type === 'string' && type.toLowerCase() === 'videoobject') ||
+                    (Array.isArray(type) &&
+                      type.some(
+                        (item) =>
+                          typeof item === 'string' &&
+                          item.toLowerCase() === 'videoobject',
+                      ))
+                  ) {
+                    videoObjects.push(record);
+                  }
+                  Object.values(record).forEach(collectVideoObjects);
+                };
+
+                document
+                  .querySelectorAll('script[type="application/ld+json"]')
+                  .forEach((script) => {
+                    try {
+                      collectVideoObjects(JSON.parse(script.textContent || ''));
+                    } catch {
+                      // Ignore malformed structured-data blocks.
+                    }
+                  });
+                const structured = videoObjects[0];
+                const structuredThumbnail = structured?.thumbnailUrl;
+                const thumbnailUrl =
+                  typeof structuredThumbnail === 'string'
+                    ? structuredThumbnail
+                    : Array.isArray(structuredThumbnail) &&
+                        typeof structuredThumbnail[0] === 'string'
+                      ? structuredThumbnail[0]
+                      : null;
+                const duration =
+                  video && Number.isFinite(video.duration) && video.duration > 0
+                    ? video.duration
+                    : parseDuration(
+                        readMeta('video:duration') ??
+                          readMeta('og:video:duration') ??
+                          structured?.duration ??
+                          structured?.contentDuration,
+                      );
+                const width =
+                  video?.videoWidth ||
+                  parseDimension(
+                    readMeta('og:video:width') ?? structured?.width,
+                  );
+                const height =
+                  video?.videoHeight ||
+                  parseDimension(
+                    readMeta('og:video:height') ?? structured?.height,
+                  );
+                const rawThumbnail =
+                  readMeta('og:image') ??
+                  thumbnailUrl ??
+                  (typeof structured?.thumbnailUrl === 'object' &&
+                  structured.thumbnailUrl !== null &&
+                  'url' in structured.thumbnailUrl
+                    ? String(structured.thumbnailUrl.url)
+                    : null);
+
+                if (duration === null && width === null && height === null) {
+                  return null;
+                }
+
+                return {
+                  title:
+                    readMeta('og:title') ??
+                    (typeof structured?.name === 'string'
+                      ? structured.name
+                      : document.title || null),
+                  duration,
+                  thumbnail: rawThumbnail
+                    ? new URL(rawThumbnail, location.href).href
+                    : null,
+                  width,
+                  height,
+                };
+              };
+
+              const deadline = Date.now() + 5000;
+              let metadata = readMetadata();
+              while (!metadata && Date.now() < deadline) {
+                await new Promise<void>((resolve) =>
+                  window.setTimeout(resolve, 250),
+                );
+                metadata = readMetadata();
+              }
+              return metadata;
+            },
+          })
+        : [];
+
+      const frameMetadata = frameResults
+        .map(({ result }) => result)
+        .find(
+          (metadata) =>
+            metadata &&
+            (metadata.duration !== null ||
+              metadata.width !== null ||
+              metadata.height !== null),
+        );
+      const metadata = frameMetadata ?? await fetchVideoPageMetadata(url.href);
+      embedMetadataCache.set(url.href, metadata);
+      setExternalEmbedMetadata({
+        url: url.href,
+        status: 'loaded',
+        metadata,
+        error: null,
+      });
+    } catch (error) {
+      setExternalEmbedMetadata({
+        url: url.href,
+        status: 'error',
+        metadata: null,
+        error: error instanceof Error ? error.message : 'Error desconocido',
+      });
+    }
   };
 
   const handleAddCategory = (categoryName: string) => {
@@ -256,10 +551,29 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
                   backgroundColor: '#000',
                 }}
               >
-                {thumbData.embedUrl.match(/\.(mp4|webm|ogg)/i) ? (
+                {directVideo ? (
                   <video
                     src={thumbData.embedUrl}
                     controls
+                    preload="metadata"
+                    onLoadedMetadata={(event) => {
+                      const video = event.currentTarget;
+                      setVideoMetadata({
+                        url: videoMetadataKey,
+                        duration: video.duration,
+                        width: video.videoWidth,
+                        height: video.videoHeight,
+                      });
+                    }}
+                    onError={() => {
+                      setVideoMetadata({
+                        url: videoMetadataKey,
+                        duration: 0,
+                        width: 0,
+                        height: 0,
+                        unavailable: true,
+                      });
+                    }}
                     style={{
                       position: 'absolute',
                       top: 0,
@@ -271,6 +585,9 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
                 ) : (
                   <iframe
                     src={thumbData.embedUrl}
+                    onLoad={() => {
+                      void handleFetchEmbedMetadata();
+                    }}
                     style={{
                       position: 'absolute',
                       top: 0,
@@ -282,6 +599,61 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
                     allowFullScreen
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                   />
+                )}
+              </Box>
+              <Box sx={{ mt: 0.5 }}>
+                {directVideo ? (
+                  <Typography variant="caption" color="text.secondary">
+                    {currentVideoMetadata
+                      ? currentVideoMetadata.unavailable
+                        ? 'No se pudieron leer los metadatos de este video'
+                        : [
+                            formatVideoDuration(currentVideoMetadata.duration),
+                            currentVideoMetadata.width > 0 && currentVideoMetadata.height > 0
+                              ? `${currentVideoMetadata.width}x${currentVideoMetadata.height} (${currentVideoMetadata.height}p)`
+                              : '',
+                          ].filter(Boolean).join(' · ') || 'Metadatos no disponibles'
+                      : 'Cargando metadatos del video...'}
+                  </Typography>
+                ) : currentExternalEmbedMetadata?.status === 'loading' ? (
+                  <Typography variant="caption" color="text.secondary">
+                    Leyendo duración y calidad...
+                  </Typography>
+                ) : currentExternalEmbedMetadata?.status === 'permission-required' ? (
+                  <Button
+                    size="small"
+                    onClick={() => handleFetchEmbedMetadata(true)}
+                  >
+                    Autorizar acceso para obtener datos
+                  </Button>
+                ) : currentExternalEmbedMetadata?.status === 'error' ? (
+                  <Box>
+                    <Typography variant="caption" color="error" display="block">
+                      {currentExternalEmbedMetadata.error}
+                    </Typography>
+                    <Button
+                      size="small"
+                      onClick={() => handleFetchEmbedMetadata(true)}
+                    >
+                      Reintentar
+                    </Button>
+                  </Box>
+                ) : currentExternalEmbedMetadata?.metadata ? (
+                  <Typography variant="caption" color="text.secondary">
+                    {[
+                      currentExternalEmbedMetadata.metadata.duration !== null
+                        ? formatVideoDuration(currentExternalEmbedMetadata.metadata.duration)
+                        : '',
+                      currentExternalEmbedMetadata.metadata.width !== null &&
+                      currentExternalEmbedMetadata.metadata.height !== null
+                        ? `${currentExternalEmbedMetadata.metadata.width}x${currentExternalEmbedMetadata.metadata.height} (${currentExternalEmbedMetadata.metadata.height}p)`
+                        : '',
+                    ].filter(Boolean).join(' · ') || 'El embed no publica duración ni calidad'}
+                  </Typography>
+                ) : (
+                  <Typography variant="caption" color="text.secondary">
+                    Esperando a que cargue el reproductor...
+                  </Typography>
                 )}
               </Box>
             </Box>

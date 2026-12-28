@@ -5,10 +5,79 @@ export type ThumbnailData = {
   imageUrl: string | null;
 };
 
+export interface VideoPageMetadata {
+  title: string | null;
+  duration: number | null;
+  thumbnail: string | null;
+  width: number | null;
+  height: number | null;
+}
+
+const getMetaContent = (
+  document: Document,
+  properties: string[],
+): string | null => {
+  for (const property of properties) {
+    const content = document
+      .querySelector<HTMLMetaElement>(`meta[property="${property}"]`)
+      ?.content.trim();
+    if (content) return content;
+  }
+  return null;
+};
+
+const parsePositiveInteger = (value: string | null): number | null => {
+  if (!value) return null;
+  const parsed = Number.parseInt(value, 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+};
+
+export async function fetchVideoPageMetadata(
+  embedUrl: string,
+): Promise<VideoPageMetadata> {
+  const url = new URL(embedUrl);
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error("El embed debe usar HTTP o HTTPS");
+  }
+
+  const response = await fetch(url.href, { credentials: "omit" });
+  if (!response.ok) {
+    throw new Error(`El servidor respondió HTTP ${response.status}`);
+  }
+
+  const html = await response.text();
+  const document = new DOMParser().parseFromString(html, "text/html");
+  const rawDuration = getMetaContent(document, [
+    "video:duration",
+    "og:video:duration",
+  ]);
+  const parsedDuration = rawDuration === null ? Number.NaN : Number(rawDuration);
+  const rawThumbnail = getMetaContent(document, ["og:image"]);
+
+  return {
+    title: getMetaContent(document, ["og:title"]),
+    duration:
+      Number.isFinite(parsedDuration) && parsedDuration >= 0
+        ? parsedDuration
+        : null,
+    thumbnail: rawThumbnail ? new URL(rawThumbnail, url).href : null,
+    width: parsePositiveInteger(
+      getMetaContent(document, ["og:video:width"]),
+    ),
+    height: parsePositiveInteger(
+      getMetaContent(document, ["og:video:height"]),
+    ),
+  };
+}
+
 function getEmbedUrl(url: string): string | null {
   try {
     const urlObj = new URL(url);
     const hostname = urlObj.hostname.replace("www.", "").toLowerCase();
+
+    if (/\/embed\/[^/]+\/?$/i.test(urlObj.pathname)) {
+      return urlObj.href;
+    }
 
     // xvideos.com: /video.ID/video -> /embedframe/ID
     if (hostname === "xvideos.com") {
@@ -62,8 +131,12 @@ function getEmbedUrl(url: string): string | null {
 /**
  * Detecta si la URL es un video directo (.mp4, .webm, .ogg)
  */
-function isDirectVideo(url: string): boolean {
-  return /\.(mp4|webm|ogg)(\?|$)/i.test(url);
+export function isDirectVideo(url: string): boolean {
+  try {
+    return /\.(mp4|webm|ogg)$/i.test(new URL(url).pathname);
+  } catch {
+    return false;
+  }
 }
 
 /**
