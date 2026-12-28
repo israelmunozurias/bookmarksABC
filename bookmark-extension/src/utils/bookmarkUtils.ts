@@ -112,6 +112,39 @@ export const getBookmarksFromFolder = (
   return bookmarks;
 };
 
+/** Obtener TODOS los bookmarks del árbol de forma recursiva */
+export const getAllBookmarksRecursive = (
+  nodes: chrome.bookmarks.BookmarkTreeNode[],
+): Bookmark[] => {
+  const bookmarks: Bookmark[] = [];
+  for (const node of nodes) {
+    if (node.url) {
+      bookmarks.push({
+        id: node.id,
+        title: node.title || "Sin título",
+        url: node.url,
+        folderId: node.parentId || "",
+        folderPath: "",
+        folderName: "",
+        dateAdded: node.dateAdded
+          ? new Date(
+              node.dateAdded > 1e12 ? node.dateAdded : node.dateAdded * 1000,
+            ).toISOString()
+          : "",
+        isViewed: false,
+        faviconUrl: getFaviconUrl(node.url),
+        categories: [],
+        favoriteType: detectFavoriteType(node.url),
+        isDead: false,
+      });
+    }
+    if (node.children) {
+      bookmarks.push(...getAllBookmarksRecursive(node.children));
+    }
+  }
+  return bookmarks;
+};
+
 /** Build breadcrumbs from a folder ID */
 export const buildBreadcrumbs = (
   folderId: string,

@@ -71,7 +71,7 @@ const BookmarkView: React.FC = () => {
   } = useAppSelector((state) => state.bookmarks);
 
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
-  const [sortOption, setSortOption] = useState<SortOption>('date');
+  const [sortOption, setSortOption] = useState<SortOption>('date-desc');
   const [refreshing, setRefreshing] = useState(false);
   const [showRefreshSnackbar, setShowRefreshSnackbar] = useState(false);
   const [folderMenuAnchor, setFolderMenuAnchor] = useState<null | HTMLElement>(null);
@@ -137,37 +137,23 @@ const BookmarkView: React.FC = () => {
     const node = findNodeById(rawTree, currentFolderId);
     if (!node) return bookmarks;
 
-    const result: Bookmark[] = [];
-    const collectBookmarks = (childNodes: chrome.bookmarks.BookmarkTreeNode[]) => {
+    // Recolectar todos los IDs de bookmarks de la carpeta actual + anidadas
+    const bookmarkIds = new Set<string>();
+    const collectIds = (childNodes: chrome.bookmarks.BookmarkTreeNode[]) => {
       for (const child of childNodes) {
         if (child.url) {
-          // Es un bookmark
-          result.push({
-            id: child.id,
-            title: child.title || '',
-            url: child.url,
-            folderId: child.parentId || '',
-            folderPath: node.title || '',
-            folderName: node.title || '',
-            dateAdded: child.dateAdded ? new Date(child.dateAdded * 1000).toISOString() : '',
-            isViewed: false,
-            faviconUrl: '',
-            categories: [],
-            favoriteType: 'manual' as const,
-            isDead: false,
-          });
+          bookmarkIds.add(child.id);
         } else if (child.children) {
-          // Es una subcarpeta, recursar
-          collectBookmarks(child.children);
+          collectIds(child.children);
         }
       }
     };
-
     if (node.children) {
-      collectBookmarks(node.children);
+      collectIds(node.children);
     }
 
-    // Si result está vacío, usar bookmarks del slice como fallback
+    // Filtrar del slice (que ya tiene TODOS los bookmarks enriquecidos)
+    const result = bookmarks.filter((bm) => bookmarkIds.has(bm.id));
     return result.length > 0 ? result : bookmarks;
   }, [rawTree, currentFolderId, bookmarks]);
 
@@ -201,14 +187,10 @@ const BookmarkView: React.FC = () => {
 
     filtered.sort((a, b) => {
       switch (sortOption) {
-        case 'date':
+        case 'date-desc':
           return new Date(b.dateAdded).getTime() - new Date(a.dateAdded).getTime();
-        case 'title':
-          return a.title.localeCompare(b.title);
-        case 'url':
-          return a.url.localeCompare(b.url);
-        case 'category':
-          return (a.categories[0] || '').localeCompare(b.categories[0] || '');
+        case 'date-asc':
+          return new Date(a.dateAdded).getTime() - new Date(b.dateAdded).getTime();
         default:
           return 0;
       }
@@ -340,7 +322,7 @@ const BookmarkView: React.FC = () => {
           </ToggleButtonGroup>
 
           <FormControl size="small" sx={{ minWidth: 150 }}>
-            <InputLabel>Ordenar por</InputLabel>
+            <InputLabel>Fecha</InputLabel>
             <Select
               value={sortOption}
               onChange={handleSortChange}
@@ -350,10 +332,8 @@ const BookmarkView: React.FC = () => {
                 </InputAdornment>
               }
             >
-              <MenuItem value="date">Fecha</MenuItem>
-              <MenuItem value="title">Título</MenuItem>
-              <MenuItem value="url">URL</MenuItem>
-              <MenuItem value="category">Categoría</MenuItem>
+              <MenuItem value="date-desc">⬇ Más reciente</MenuItem>
+              <MenuItem value="date-asc">⬆ Más antiguo</MenuItem>
             </Select>
           </FormControl>
 

@@ -10,7 +10,7 @@ export interface Bookmark {
   isViewed: boolean;
   faviconUrl: string;
   categories: string[];
-  favoriteType: 'manual' | 'auto';
+  favoriteType: "manual" | "auto";
   isDead: boolean;
 }
 
@@ -40,9 +40,9 @@ export interface Category {
   usageCount: number;
 }
 
-export type ViewMode = 'grid' | 'list';
+export type ViewMode = "grid" | "list";
 
-export type SortOption = 'date' | 'title' | 'url' | 'category';
+export type SortOption = "date-desc" | "date-asc";
 
 /** Current folder being viewed */
 export interface CurrentFolder {

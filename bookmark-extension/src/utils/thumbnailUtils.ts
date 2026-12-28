@@ -1,5 +1,5 @@
 export type ThumbnailData = {
-  type: 'embed' | 'image' | 'none';
+  type: "embed" | "image" | "none";
   url: string;
   embedUrl: string | null;
   imageUrl: string | null;
@@ -8,33 +8,48 @@ export type ThumbnailData = {
 function getEmbedUrl(url: string): string | null {
   try {
     const urlObj = new URL(url);
-    const hostname = urlObj.hostname.replace('www.', '').toLowerCase();
+    const hostname = urlObj.hostname.replace("www.", "").toLowerCase();
+
+    // xvideos.com: /video.ID/video -> /embedframe/ID
+    if (hostname === "xvideos.com") {
+      const match = url.match(/\/video\.([a-z0-9]+)\//i);
+      if (match) return "https://www.xvideos.com/embedframe/" + match[1];
+      return null;
+    }
 
     // xfree.com: ?id=XXX -> /embed/XXX
-    if (hostname === 'xfree.com') {
-      const id = urlObj.searchParams.get('id');
-      if (id) return 'https://www.xfree.com/embed/' + id;
+    if (hostname === "xfree.com") {
+      const id = urlObj.searchParams.get("id");
+      if (id) return "https://www.xfree.com/embed/" + id;
       return null;
     }
 
     // dominios.com: /video?viewkey=XXX -> /embed/XXX
-    if (hostname.includes('dominio.com')) {
-      const id = urlObj.searchParams.get('viewkey');
-      if (id) return urlObj.origin + '/embed/' + id;
+    if (hostname.includes("dominio.com")) {
+      const id = urlObj.searchParams.get("viewkey");
+      if (id) return urlObj.origin + "/embed/" + id;
       return null;
     }
 
     // Excluir pornmedium del patron generico
-    if (hostname.includes('pornmedium')) {
+    if (hostname.includes("pornmedium")) {
       return null;
     }
 
     // patron generico: ?id=, ?video_id=, ?v=, ?videoid=
-    const videoParams = ['id', 'video_id', 'viewkey', 'v', 'videoid', 'vid', 'video'];
+    const videoParams = [
+      "id",
+      "video_id",
+      "viewkey",
+      "v",
+      "videoid",
+      "vid",
+      "video",
+    ];
     for (const param of videoParams) {
       const value = urlObj.searchParams.get(param);
       if (value && /^[a-zA-Z0-9_-]{4,}$/.test(value)) {
-        return urlObj.origin + '/embed/' + value;
+        return urlObj.origin + "/embed/" + value;
       }
     }
 
@@ -59,16 +74,16 @@ function isDirectVideo(url: string): boolean {
 function getPornMediumImage(url: string): string | null {
   try {
     const urlObj = new URL(url);
-    const hostname = urlObj.hostname.replace('www.', '').toLowerCase();
-    if (!hostname.includes('pornmedium')) return null;
+    const hostname = urlObj.hostname.replace("www.", "").toLowerCase();
+    if (!hostname.includes("pornmedium")) return null;
 
-    const lastDash = url.lastIndexOf('-');
+    const lastDash = url.lastIndexOf("-");
     if (lastDash === -1) return null;
 
     const id = url.substring(lastDash + 1);
     if (!/^\d+$/.test(id)) return null;
 
-    return 'https://images.cdnarc.com/preview/' + id + '.webp';
+    return "https://images.cdnarc.com/preview/" + id + ".webp";
   } catch {
     return null;
   }
@@ -79,7 +94,7 @@ export function getThumbnailData(url: string): ThumbnailData {
   const pornMediumImg = getPornMediumImage(url);
   if (pornMediumImg) {
     return {
-      type: 'image',
+      type: "image",
       url,
       embedUrl: null,
       imageUrl: pornMediumImg,
@@ -89,7 +104,7 @@ export function getThumbnailData(url: string): ThumbnailData {
   // Video directo
   if (isDirectVideo(url)) {
     return {
-      type: 'embed',
+      type: "embed",
       url,
       embedUrl: url,
       imageUrl: null,
@@ -100,7 +115,7 @@ export function getThumbnailData(url: string): ThumbnailData {
   const embedUrl = getEmbedUrl(url);
   if (embedUrl) {
     return {
-      type: 'embed',
+      type: "embed",
       url,
       embedUrl,
       imageUrl: null,
@@ -109,7 +124,7 @@ export function getThumbnailData(url: string): ThumbnailData {
 
   // Sin embed: none
   return {
-    type: 'none',
+    type: "none",
     url,
     embedUrl: null,
     imageUrl: null,

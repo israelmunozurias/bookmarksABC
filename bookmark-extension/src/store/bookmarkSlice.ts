@@ -1,12 +1,18 @@
-import { createSlice, createAsyncThunk, PayloadAction } from '@reduxjs/toolkit';
-import { Bookmark, Category, FolderNode } from '../types/bookmark';
-import { loadBookmarks, saveBookmarks, loadCategories, saveCategories } from '../utils/chromeStorage';
+import { createSlice, createAsyncThunk, PayloadAction } from "@reduxjs/toolkit";
+import { Bookmark, Category, FolderNode } from "../types/bookmark";
+import {
+  loadBookmarks,
+  saveBookmarks,
+  loadCategories,
+  saveCategories,
+} from "../utils/chromeStorage";
 import {
   getBookmarksFromFolder,
+  getAllBookmarksRecursive,
   getAllFolders,
   getNodeById,
   buildBreadcrumbs,
-} from '../utils/bookmarkUtils';
+} from "../utils/bookmarkUtils";
 
 interface BookmarkState {
   bookmarks: Bookmark[];
@@ -29,8 +35,8 @@ const initialState: BookmarkState = {
   categories: [],
   loading: false,
   error: null,
-  searchQuery: '',
-  currentFolderId: '',
+  searchQuery: "",
+  currentFolderId: "",
   currentPage: 1,
   pageSize: 20,
   rawTree: [],
@@ -38,7 +44,7 @@ const initialState: BookmarkState = {
 
 /** Fetch the entire bookmark tree and store it, then load bookmarks of a specific folder */
 export const fetchTreeAndBookmarks = createAsyncThunk(
-  'bookmarks/fetchTreeAndBookmarks',
+  "bookmarks/fetchTreeAndBookmarks",
   async (_, { rejectWithValue }) => {
     try {
       const tree = await chrome.bookmarks.getTree();
@@ -47,12 +53,12 @@ export const fetchTreeAndBookmarks = createAsyncThunk(
 
       // Find the bookmarks bar node (first child of root)
       const bookmarksBar = tree[0]?.children?.[0];
-      const rootId = bookmarksBar?.id || '';
+      const rootId = bookmarksBar?.id || "";
 
-      // Get bookmarks from root folder only
+      // Get ALL bookmarks recursively from the entire tree
       let bookmarks: Bookmark[] = [];
       if (bookmarksBar) {
-        bookmarks = getBookmarksFromFolder(bookmarksBar);
+        bookmarks = getAllBookmarksRecursive([bookmarksBar]);
       }
 
       // Merge stored metadata
@@ -72,19 +78,33 @@ export const fetchTreeAndBookmarks = createAsyncThunk(
 
       // Build initial breadcrumbs
       const breadcrumbs = bookmarksBar
-        ? [{ id: bookmarksBar.id, title: bookmarksBar.title || 'Barra de favoritos' }]
+        ? [
+            {
+              id: bookmarksBar.id,
+              title: bookmarksBar.title || "Barra de favoritos",
+            },
+          ]
         : [];
 
-      return { tree, folders, bookmarks: merged, rootId, breadcrumbs, storedBookmarks };
+      return {
+        tree,
+        folders,
+        bookmarks: merged,
+        rootId,
+        breadcrumbs,
+        storedBookmarks,
+      };
     } catch (error) {
-      return rejectWithValue(error instanceof Error ? error.message : 'Unknown error');
+      return rejectWithValue(
+        error instanceof Error ? error.message : "Unknown error",
+      );
     }
-  }
+  },
 );
 
 /** Navigate into a folder - load only its bookmarks */
 export const navigateToFolder = createAsyncThunk(
-  'bookmarks/navigateToFolder',
+  "bookmarks/navigateToFolder",
   async (folderId: string, { getState, rejectWithValue }) => {
     try {
       const state = getState() as { bookmarks: BookmarkState };
@@ -92,7 +112,7 @@ export const navigateToFolder = createAsyncThunk(
       const storedBookmarks = await loadBookmarks();
 
       const node = getNodeById(rawTree, folderId);
-      if (!node) return rejectWithValue('Folder not found');
+      if (!node) return rejectWithValue("Folder not found");
 
       const bookmarks = getBookmarksFromFolder(node);
       const merged = bookmarks.map((bm) => {
@@ -111,43 +131,47 @@ export const navigateToFolder = createAsyncThunk(
 
       const breadcrumbs = buildBreadcrumbs(folderId, rawTree).map((n) => ({
         id: n.id,
-        title: n.title || 'Sin nombre',
+        title: n.title || "Sin nombre",
       }));
 
       return { bookmarks: merged, folderId, breadcrumbs };
     } catch (error) {
-      return rejectWithValue(error instanceof Error ? error.message : 'Unknown error');
+      return rejectWithValue(
+        error instanceof Error ? error.message : "Unknown error",
+      );
     }
-  }
+  },
 );
 
 export const fetchCategories = createAsyncThunk(
-  'bookmarks/fetchCategories',
+  "bookmarks/fetchCategories",
   async (_, { rejectWithValue }) => {
     try {
       const categories = await loadCategories();
       if (categories.length === 0) {
         const defaultCategories: Category[] = [
-          { id: '1', name: 'Trabajo', color: '#1976d2', usageCount: 0 },
-          { id: '2', name: 'Personal', color: '#388e3c', usageCount: 0 },
-          { id: '3', name: 'Desarrollo', color: '#f57c00', usageCount: 0 },
-          { id: '4', name: 'Noticias', color: '#7b1fa2', usageCount: 0 },
-          { id: '5', name: 'Herramientas', color: '#0097a7', usageCount: 0 },
-          { id: '6', name: 'Educación', color: '#c62828', usageCount: 0 },
-          { id: '7', name: 'Entretenimiento', color: '#fbc02d', usageCount: 0 },
+          { id: "1", name: "Trabajo", color: "#1976d2", usageCount: 0 },
+          { id: "2", name: "Personal", color: "#388e3c", usageCount: 0 },
+          { id: "3", name: "Desarrollo", color: "#f57c00", usageCount: 0 },
+          { id: "4", name: "Noticias", color: "#7b1fa2", usageCount: 0 },
+          { id: "5", name: "Herramientas", color: "#0097a7", usageCount: 0 },
+          { id: "6", name: "Educación", color: "#c62828", usageCount: 0 },
+          { id: "7", name: "Entretenimiento", color: "#fbc02d", usageCount: 0 },
         ];
         await saveCategories(defaultCategories);
         return defaultCategories;
       }
       return categories;
     } catch (error) {
-      return rejectWithValue(error instanceof Error ? error.message : 'Unknown error');
+      return rejectWithValue(
+        error instanceof Error ? error.message : "Unknown error",
+      );
     }
-  }
+  },
 );
 
 export const updateBookmark = createAsyncThunk(
-  'bookmarks/updateBookmark',
+  "bookmarks/updateBookmark",
   async (bookmark: Bookmark, { rejectWithValue }) => {
     try {
       const storedBookmarks = await loadBookmarks();
@@ -157,13 +181,15 @@ export const updateBookmark = createAsyncThunk(
       await saveBookmarks(storedBookmarks);
       return bookmark;
     } catch (error) {
-      return rejectWithValue(error instanceof Error ? error.message : 'Unknown error');
+      return rejectWithValue(
+        error instanceof Error ? error.message : "Unknown error",
+      );
     }
-  }
+  },
 );
 
 export const deleteBookmark = createAsyncThunk(
-  'bookmarks/deleteBookmark',
+  "bookmarks/deleteBookmark",
   async (bookmarkId: string, { rejectWithValue }) => {
     try {
       await chrome.bookmarks.remove(bookmarkId);
@@ -171,24 +197,26 @@ export const deleteBookmark = createAsyncThunk(
       await saveBookmarks(stored.filter((b) => b.id !== bookmarkId));
       return bookmarkId;
     } catch (error) {
-      return rejectWithValue(error instanceof Error ? error.message : 'Unknown error');
+      return rejectWithValue(
+        error instanceof Error ? error.message : "Unknown error",
+      );
     }
-  }
+  },
 );
 
 export const moveToDeadFolder = createAsyncThunk(
-  'bookmarks/moveToDeadFolder',
+  "bookmarks/moveToDeadFolder",
   async (bookmarkId: string, { rejectWithValue }) => {
     try {
       const tree = await chrome.bookmarks.getTree();
       const bar = tree[0].children?.[0];
       let deadFolder = bar?.children?.find(
-        (c) => c.title === 'Caído' && !c.url
+        (c) => c.title === "Caídos" && !c.url,
       );
       if (!deadFolder) {
         deadFolder = await chrome.bookmarks.create({
           parentId: bar?.id,
-          title: 'Caído',
+          title: "Caídos",
         });
       }
       await chrome.bookmarks.move(bookmarkId, { parentId: deadFolder.id });
@@ -196,18 +224,20 @@ export const moveToDeadFolder = createAsyncThunk(
       const bm = stored.find((b) => b.id === bookmarkId);
       if (bm) {
         bm.isDead = true;
-        bm.folderName = 'Caído';
+        bm.folderName = "Caídos";
         await saveBookmarks(stored);
       }
       return bookmarkId;
     } catch (error) {
-      return rejectWithValue(error instanceof Error ? error.message : 'Unknown error');
+      return rejectWithValue(
+        error instanceof Error ? error.message : "Unknown error",
+      );
     }
-  }
+  },
 );
 
 const bookmarkSlice = createSlice({
-  name: 'bookmarks',
+  name: "bookmarks",
   initialState,
   reducers: {
     setSearchQuery: (state, action: PayloadAction<string>) => {
@@ -227,20 +257,26 @@ const bookmarkSlice = createSlice({
     },
     addCategoryToBookmark: (
       state,
-      action: PayloadAction<{ bookmarkId: string; category: string }>
+      action: PayloadAction<{ bookmarkId: string; category: string }>,
     ) => {
-      const bm = state.bookmarks.find((b) => b.id === action.payload.bookmarkId);
+      const bm = state.bookmarks.find(
+        (b) => b.id === action.payload.bookmarkId,
+      );
       if (bm && !bm.categories.includes(action.payload.category)) {
         bm.categories.push(action.payload.category);
       }
     },
     removeCategoryFromBookmark: (
       state,
-      action: PayloadAction<{ bookmarkId: string; category: string }>
+      action: PayloadAction<{ bookmarkId: string; category: string }>,
     ) => {
-      const bm = state.bookmarks.find((b) => b.id === action.payload.bookmarkId);
+      const bm = state.bookmarks.find(
+        (b) => b.id === action.payload.bookmarkId,
+      );
       if (bm) {
-        bm.categories = bm.categories.filter((c) => c !== action.payload.category);
+        bm.categories = bm.categories.filter(
+          (c) => c !== action.payload.category,
+        );
       }
     },
   },
@@ -272,7 +308,7 @@ const bookmarkSlice = createSlice({
         state.currentFolderId = action.payload.folderId;
         state.breadcrumbs = action.payload.breadcrumbs;
         state.currentPage = 1;
-        state.searchQuery = '';
+        state.searchQuery = "";
       })
       .addCase(navigateToFolder.rejected, (state, action) => {
         state.loading = false;
@@ -282,14 +318,42 @@ const bookmarkSlice = createSlice({
         state.categories = action.payload;
       })
       .addCase(updateBookmark.fulfilled, (state, action) => {
-        const idx = state.bookmarks.findIndex((b) => b.id === action.payload.id);
+        const idx = state.bookmarks.findIndex(
+          (b) => b.id === action.payload.id,
+        );
         if (idx >= 0) state.bookmarks[idx] = action.payload;
       })
       .addCase(deleteBookmark.fulfilled, (state, action) => {
-        state.bookmarks = state.bookmarks.filter((b) => b.id !== action.payload);
+        state.bookmarks = state.bookmarks.filter(
+          (b) => b.id !== action.payload,
+        );
+        const removeFromTree = (nodes: chrome.bookmarks.BookmarkTreeNode[]) => {
+          for (const node of nodes) {
+            if (node.children) {
+              node.children = node.children.filter(
+                (c) => c.id !== action.payload,
+              );
+              removeFromTree(node.children);
+            }
+          }
+        };
+        removeFromTree(state.rawTree);
       })
       .addCase(moveToDeadFolder.fulfilled, (state, action) => {
-        state.bookmarks = state.bookmarks.filter((b) => b.id !== action.payload);
+        state.bookmarks = state.bookmarks.filter(
+          (b) => b.id !== action.payload,
+        );
+        const removeFromTree = (nodes: chrome.bookmarks.BookmarkTreeNode[]) => {
+          for (const node of nodes) {
+            if (node.children) {
+              node.children = node.children.filter(
+                (c) => c.id !== action.payload,
+              );
+              removeFromTree(node.children);
+            }
+          }
+        };
+        removeFromTree(state.rawTree);
       });
   },
 });
