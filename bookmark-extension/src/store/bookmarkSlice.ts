@@ -7,11 +7,10 @@ import {
   saveCategories,
 } from "../utils/chromeStorage";
 import {
-  getBookmarksFromFolder,
   getAllBookmarksRecursive,
   getAllFolders,
-  getNodeById,
   buildBreadcrumbs,
+  getNodeById,
 } from "../utils/bookmarkUtils";
 
 interface BookmarkState {
@@ -49,10 +48,17 @@ const mergeStoredMetadata = (
   const storedById = new Map(
     storedBookmarks.map((bookmark) => [bookmark.id, bookmark]),
   );
-  return bookmarks.map((bookmark) => ({
-    ...bookmark,
-    ...(storedById.get(bookmark.id) ?? {}),
-  }));
+  return bookmarks.map((bookmark) => {
+    const stored = storedById.get(bookmark.id);
+    if (!stored) return bookmark;
+    return {
+      ...bookmark,
+      isViewed: stored.isViewed ?? bookmark.isViewed,
+      categories: stored.categories ?? bookmark.categories,
+      favoriteType: stored.favoriteType ?? bookmark.favoriteType,
+      isDead: stored.isDead ?? bookmark.isDead,
+    };
+  });
 };
 
 const removeNodeFromTree = (
@@ -67,7 +73,7 @@ const removeNodeFromTree = (
   });
 };
 
-/** Fetch the entire bookmark tree and store it, then load bookmarks of a specific folder */
+/** Load the bookmark tree and all bookmark metadata once for folder filtering. */
 export const fetchTreeAndBookmarks = createAsyncThunk(
   "bookmarks/fetchTreeAndBookmarks",
   async (_, { rejectWithValue }) => {
@@ -80,11 +86,7 @@ export const fetchTreeAndBookmarks = createAsyncThunk(
       const bookmarksBar = tree[0]?.children?.[0];
       const rootId = bookmarksBar?.id || "";
 
-      // Get ALL bookmarks recursively from the entire tree
-      let bookmarks: Bookmark[] = [];
-      if (bookmarksBar) {
-        bookmarks = getAllBookmarksRecursive([bookmarksBar]);
-      }
+      const bookmarks = getAllBookmarksRecursive(tree);
 
       // Merge stored metadata
       const merged = mergeStoredMetadata(bookmarks, storedBookmarks);
@@ -115,27 +117,23 @@ export const fetchTreeAndBookmarks = createAsyncThunk(
   },
 );
 
-/** Navigate into a folder - load only its bookmarks */
+/** Change the current folder without discarding the complete bookmark collection. */
 export const navigateToFolder = createAsyncThunk(
   "bookmarks/navigateToFolder",
   async (folderId: string, { getState, rejectWithValue }) => {
     try {
       const state = getState() as { bookmarks: BookmarkState };
       const { rawTree } = state.bookmarks;
-      const storedBookmarks = await loadBookmarks();
 
       const node = getNodeById(rawTree, folderId);
       if (!node) return rejectWithValue("Folder not found");
-
-      const bookmarks = getBookmarksFromFolder(node);
-      const merged = mergeStoredMetadata(bookmarks, storedBookmarks);
 
       const breadcrumbs = buildBreadcrumbs(folderId, rawTree).map((n) => ({
         id: n.id,
         title: n.title || "Sin nombre",
       }));
 
-      return { bookmarks: merged, folderId, breadcrumbs };
+      return { folderId, breadcrumbs };
     } catch (error) {
       return rejectWithValue(
         error instanceof Error ? error.message : "Unknown error",
@@ -262,28 +260,46 @@ export const deleteBookmark = createAsyncThunk(
 
 export const moveToDeadFolder = createAsyncThunk(
   "bookmarks/moveToDeadFolder",
-  async (bookmarkId: string, { rejectWithValue }) => {
+  async (bookmarkId: string, { getState, rejectWithValue }) => {
     try {
       const tree = await chrome.bookmarks.getTree();
-      const bar = tree[0].children?.[0];
-      let deadFolder = bar?.children?.find(
+      const otherBookmarks = tree[0]?.children?.find(
+        (node) =>
+          node.id === "2" ||
+          ["other bookmarks", "otros favoritos", "otros marcadores"].includes(
+            (node.title || "").toLocaleLowerCase(),
+          ),
+      );
+      if (!otherBookmarks) {
+        return rejectWithValue("No se encontró la carpeta Otros favoritos");
+      }
+
+      let deadFolder = otherBookmarks.children?.find(
         (c) => c.title === "Caídos" && !c.url,
       );
       if (!deadFolder) {
         deadFolder = await chrome.bookmarks.create({
-          parentId: bar?.id,
+          parentId: otherBookmarks.id,
           title: "Caídos",
         });
       }
       await chrome.bookmarks.move(bookmarkId, { parentId: deadFolder.id });
+      const updatedTree = await chrome.bookmarks.getTree();
       const stored = await loadBookmarks();
-      const bm = stored.find((b) => b.id === bookmarkId);
-      if (bm) {
-        bm.isDead = true;
-        bm.folderName = "Caídos";
-        await saveBookmarks(stored);
-      }
-      return bookmarkId;
+      const state = getState() as { bookmarks: BookmarkState };
+      const bookmark = state.bookmarks.bookmarks.find((item) => item.id === bookmarkId);
+      if (!bookmark) return rejectWithValue("Bookmark not found");
+      const updatedBookmark = {
+        ...bookmark,
+        isDead: true,
+        folderId: deadFolder.id,
+        folderName: "Caídos",
+      };
+      const index = stored.findIndex((item) => item.id === bookmarkId);
+      if (index >= 0) stored[index] = updatedBookmark;
+      else stored.push(updatedBookmark);
+      await saveBookmarks(stored);
+      return { bookmark: updatedBookmark, tree: updatedTree };
     } catch (error) {
       return rejectWithValue(
         error instanceof Error ? error.message : "Unknown error",
@@ -296,15 +312,27 @@ export const moveBookmark = createAsyncThunk(
   "bookmarks/moveBookmark",
   async (
     { bookmarkId, folderId }: { bookmarkId: string; folderId: string },
-    { rejectWithValue },
+    { getState, rejectWithValue },
   ) => {
     try {
       await chrome.bookmarks.move(bookmarkId, { parentId: folderId });
+      const tree = await chrome.bookmarks.getTree();
+      const state = getState() as { bookmarks: BookmarkState };
+      const bookmark = state.bookmarks.bookmarks.find((item) => item.id === bookmarkId);
+      const parent = getNodeById(tree, folderId);
+      if (!bookmark || !parent) return rejectWithValue("Bookmark or destination folder not found");
+      const updatedBookmark = {
+        ...bookmark,
+        folderId,
+        folderName: parent.title || "",
+        isDead: false,
+      };
       const stored = await loadBookmarks();
       const index = stored.findIndex((bookmark) => bookmark.id === bookmarkId);
-      if (index >= 0) stored[index] = { ...stored[index], folderId };
+      if (index >= 0) stored[index] = updatedBookmark;
+      else stored.push(updatedBookmark);
       await saveBookmarks(stored);
-      return bookmarkId;
+      return { bookmark: updatedBookmark, tree };
     } catch (error) {
       return rejectWithValue(error instanceof Error ? error.message : "Unknown error");
     }
@@ -351,7 +379,6 @@ const bookmarkSlice = createSlice({
       })
       .addCase(navigateToFolder.fulfilled, (state, action) => {
         state.loading = false;
-        state.bookmarks = action.payload.bookmarks;
         state.currentFolderId = action.payload.folderId;
         state.breadcrumbs = action.payload.breadcrumbs;
         state.currentPage = 1;
@@ -389,16 +416,18 @@ const bookmarkSlice = createSlice({
         removeNodeFromTree(state.rawTree, action.payload);
       })
       .addCase(moveToDeadFolder.fulfilled, (state, action) => {
-        state.bookmarks = state.bookmarks.filter(
-          (b) => b.id !== action.payload,
+        state.rawTree = action.payload.tree;
+        const index = state.bookmarks.findIndex(
+          (bookmark) => bookmark.id === action.payload.bookmark.id,
         );
-        removeNodeFromTree(state.rawTree, action.payload);
+        if (index >= 0) state.bookmarks[index] = action.payload.bookmark;
       })
       .addCase(moveBookmark.fulfilled, (state, action) => {
-        state.bookmarks = state.bookmarks.filter(
-          (bookmark) => bookmark.id !== action.payload,
+        state.rawTree = action.payload.tree;
+        const index = state.bookmarks.findIndex(
+          (bookmark) => bookmark.id === action.payload.bookmark.id,
         );
-        removeNodeFromTree(state.rawTree, action.payload);
+        if (index >= 0) state.bookmarks[index] = action.payload.bookmark;
       });
   },
 });

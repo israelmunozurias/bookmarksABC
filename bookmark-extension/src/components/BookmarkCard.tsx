@@ -84,15 +84,11 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark }) => {
   };
 
   const handleDelete = () => {
-    if (window.confirm(`¿Eliminar "${bookmark.title}"?`)) {
-      dispatch(deleteBookmark(bookmark.id));
-    }
+    dispatch(deleteBookmark(bookmark.id));
   };
 
   const handleMoveToDead = () => {
-    if (window.confirm(`¿Mover "${bookmark.title}" a la carpeta "Caído"?`)) {
-      dispatch(moveToDeadFolder(bookmark.id));
-    }
+    dispatch(moveToDeadFolder(bookmark.id));
   };
 
   const handleAddCategory = (categoryName: string) => {

@@ -83,11 +83,16 @@ const BookmarkView: React.FC = () => {
   const [folderMenuAnchor, setFolderMenuAnchor] = useState<null | HTMLElement>(null);
   const [showAllDomains, setShowAllDomains] = useState(false);
   const [selectedDomain, setSelectedDomain] = useState<string | null>(null);
+  const hasActiveFilter = searchQuery.trim().length > 0 || selectedDomain !== null;
 
   useEffect(() => {
     dispatch(fetchTreeAndBookmarks());
     dispatch(fetchCategories());
   }, [dispatch]);
+
+  useEffect(() => {
+    setSelectedDomain(null);
+  }, [currentFolderId]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -126,24 +131,23 @@ const BookmarkView: React.FC = () => {
   // Obtener TODOS los bookmarks de la carpeta actual + subcarpetas anidadas
   const folderBookmarks = useMemo((): Bookmark[] => {
     const node = getNodeById(rawTree, currentFolderId);
-    if (!node) return bookmarks;
+    if (!node) return [];
     const bookmarkIds = getBookmarkIdsInSubtree(node);
-    const result = bookmarks.filter((bm) => bookmarkIds.has(bm.id));
-    return result.length > 0 ? result : bookmarks;
+    return bookmarks.filter((bm) => bookmarkIds.has(bm.id));
   }, [rawTree, currentFolderId, bookmarks]);
 
   // Filter and sort bookmarks
   const filteredBookmarks = useMemo(() => {
-    // Si hay búsqueda o dominio seleccionado, incluir anidados
-    // Si no, solo mostrar los de la carpeta actual
-    const hasSearch = searchQuery.trim().length > 0;
-    const source = (hasSearch || selectedDomain) ? folderBookmarks : bookmarks;
+    const source = hasActiveFilter
+      ? folderBookmarks
+      : bookmarks.filter((bookmark) => bookmark.folderId === currentFolderId);
+    const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
     const filtered = source.filter((bookmark) => {
-      const matchesSearch =
-        bookmark.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        bookmark.url.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      const matchesSearch = !normalizedQuery ||
+        bookmark.title.toLocaleLowerCase().includes(normalizedQuery) ||
+        bookmark.url.toLocaleLowerCase().includes(normalizedQuery) ||
         bookmark.categories.some((cat) =>
-          cat.toLowerCase().includes(searchQuery.toLowerCase())
+          cat.toLocaleLowerCase().includes(normalizedQuery)
         );
 
       // Filtrar por dominio seleccionado
@@ -167,7 +171,9 @@ const BookmarkView: React.FC = () => {
     });
 
     return filtered;
-  }, [folderBookmarks, searchQuery, sortOption, selectedDomain]);
+  }, [bookmarks, currentFolderId, folderBookmarks, hasActiveFilter, searchQuery, sortOption, selectedDomain]);
+
+  const visibleSubFolders = hasActiveFilter ? [] : currentSubFolders;
 
   // Pagination
   const totalPages = Math.ceil(filteredBookmarks.length / pageSize);
@@ -202,6 +208,7 @@ const BookmarkView: React.FC = () => {
   const visibleDomains = showAllDomains ? topDomains : topDomains.slice(0, 10);
 
   const handleDomainClick = (domain: string) => {
+    dispatch(setCurrentPage(1));
     if (selectedDomain === domain) {
       setSelectedDomain(null);
     } else {
@@ -467,7 +474,7 @@ const BookmarkView: React.FC = () => {
         <>
           <Grid container spacing={2}>
             {/* Carpetas primero */}
-            {currentSubFolders.map((folder) => (
+            {visibleSubFolders.map((folder) => (
               <Grid item xs={12} sm={viewMode === 'grid' ? 6 : 12} md={viewMode === 'grid' ? 4 : 12} lg={viewMode === 'grid' ? 3 : 12} key={folder.id}>
                 <FolderCard
                   folderId={folder.id}
@@ -478,17 +485,17 @@ const BookmarkView: React.FC = () => {
             ))}
 
             {/* Luego los bookmarks */}
-            {paginatedBookmarks.length === 0 && currentSubFolders.length === 0 ? (
+            {paginatedBookmarks.length === 0 && visibleSubFolders.length === 0 ? (
               <Grid item xs={12}>
                 <Box sx={{ textAlign: 'center', py: 4 }}>
                   <Typography variant="h6" color="text.secondary">
-                    {searchQuery
-                      ? 'No se encontraron favoritos con esa búsqueda'
+                    {hasActiveFilter
+                      ? 'No se encontraron favoritos con esos filtros'
                       : 'Esta carpeta está vacía'}
                   </Typography>
                   <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                    {searchQuery
-                      ? 'Intenta con otros términos de búsqueda'
+                    {hasActiveFilter
+                      ? 'Prueba otros términos o quita el filtro de dominio'
                       : 'Los marcadores de Chrome aparecerán aquí'}
                   </Typography>
                 </Box>
