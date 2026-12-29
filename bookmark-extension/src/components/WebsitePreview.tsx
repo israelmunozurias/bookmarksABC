@@ -7,7 +7,7 @@ import {
   Typography,
 } from '@mui/material';
 import { Language, OpenInNew } from '@mui/icons-material';
-import { fetchVideoPageMetadata } from '../utils/thumbnailUtils';
+import { fetchVideoPageMetadata } from '../utils/media/pageMetadataUtils';
 
 interface WebsitePreviewProps {
   url: string;

@@ -32,12 +32,12 @@ import {
 import { Bookmark } from '../types/bookmark';
 import { getNodeById, getSortedCategories } from '../utils/bookmarkUtils';
 import {
-  fetchVideoPageMetadata,
   getThumbnailData,
   isDirectVideo,
-} from '../utils/thumbnailUtils';
-import type { VideoPageMetadata } from '../utils/thumbnailUtils';
-import type { ThumbnailRule } from '../utils/thumbnailUtils';
+} from '../utils/media/thumbnailRuleUtils';
+import { fetchVideoPageMetadata } from '../utils/media/pageMetadataUtils';
+import type { VideoPageMetadata } from '../utils/media/pageMetadataUtils';
+import type { ThumbnailRule } from '../utils/media/thumbnailRuleUtils';
 
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import {

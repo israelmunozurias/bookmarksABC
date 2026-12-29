@@ -1,5 +1,24 @@
 export type UrlAvailability = 'available' | 'unavailable' | 'unknown';
 
+export const runWithConcurrency = async <T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<void>,
+): Promise<void> => {
+  if (items.length === 0) return;
+  let nextIndex = 0;
+  const workerCount = Math.max(1, Math.min(concurrency, items.length));
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const index = nextIndex++;
+        await worker(items[index], index);
+      }
+    }),
+  );
+};
+
 const requestStatus = async (
   url: string,
   method: 'HEAD' | 'GET',

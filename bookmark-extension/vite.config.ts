@@ -54,6 +54,38 @@ export default defineConfig({
       input: {
         popup: 'index.html',
       },
+      output: {
+        manualChunks(id) {
+          if (!id.includes('/node_modules/')) return;
+          if (id.includes('/@mui/icons-material/')) return 'mui-icons';
+          if (
+            id.includes('/@mui/material/') ||
+            id.includes('/@mui/system/') ||
+            id.includes('/@mui/utils/') ||
+            id.includes('/@mui/base/') ||
+            id.includes('/@mui/styled-engine/')
+          ) {
+            return 'mui-core';
+          }
+          if (id.includes('/@emotion/')) return 'emotion';
+          if (
+            id.includes('/@reduxjs/') ||
+            id.includes('/react-redux/') ||
+            id.includes('/redux/') ||
+            id.includes('/reselect/') ||
+            id.includes('/immer/')
+          ) {
+            return 'redux';
+          }
+          if (
+            id.includes('/react/') ||
+            id.includes('/react-dom/') ||
+            id.includes('/scheduler/')
+          ) {
+            return 'react';
+          }
+        },
+      },
     },
   },
 });

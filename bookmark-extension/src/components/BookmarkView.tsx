@@ -18,7 +18,6 @@ import {
   Snackbar,
   Paper,
   IconButton,
-  Pagination,
   SelectChangeEvent,
   Menu,
   ListItemIcon,
@@ -48,6 +47,7 @@ import {
 } from '@mui/icons-material';
 import BookmarkCard from './BookmarkCard';
 import FolderCard from './FolderCard';
+import BookmarkPagination from './BookmarkPagination';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import {
   fetchTreeAndBookmarks,
@@ -58,8 +58,8 @@ import {
   setPageSize,
 } from '../store/bookmarkSlice';
 import { ViewMode, SortOption, Bookmark } from '../types/bookmark';
-import { DEFAULT_THUMBNAIL_RULES } from '../utils/thumbnailUtils';
-import type { ThumbnailRule } from '../utils/thumbnailUtils';
+import { DEFAULT_THUMBNAIL_RULES } from '../utils/media/thumbnailRuleUtils';
+import type { ThumbnailRule } from '../utils/media/thumbnailRuleUtils';
 import {
   loadThumbnailRules,
   saveThumbnailRules,
@@ -67,6 +67,7 @@ import {
 import {
   checkDomainAvailability,
   checkUrlAvailability,
+  runWithConcurrency,
 } from '../utils/urlAvailability';
 import {
   getBaseDomain,
@@ -182,10 +183,6 @@ const BookmarkView: React.FC = () => {
     setSortOption(e.target.value as SortOption);
   };
 
-  const handlePageChange = (_: React.ChangeEvent<unknown>, page: number) => {
-    dispatch(setCurrentPage(page));
-  };
-
   const handlePageSizeChange = (e: SelectChangeEvent) => {
     dispatch(setPageSize(Number(e.target.value)));
   };
@@ -269,6 +266,13 @@ const BookmarkView: React.FC = () => {
 
   // Pagination
   const totalPages = Math.ceil(filteredBookmarks.length / pageSize);
+  useEffect(() => {
+    const safeTotalPages = Math.max(1, totalPages);
+    if (currentPage > safeTotalPages) {
+      dispatch(setCurrentPage(safeTotalPages));
+    }
+  }, [currentPage, dispatch, totalPages]);
+
   const paginatedBookmarks = filteredBookmarks.slice(
     (currentPage - 1) * pageSize,
     currentPage * pageSize
@@ -358,27 +362,16 @@ const BookmarkView: React.FC = () => {
       }
       if (runId !== checkRunId.current) return;
 
-      let nextIndex = 0;
       let completed = 0;
-      const checkWorker = async () => {
-        while (nextIndex < urlsToCheck.length) {
-          const bookmark = urlsToCheck[nextIndex++];
-          const availability = await checkUrlAvailability(bookmark.url);
-          if (availability === 'unavailable') unavailableIds.add(bookmark.id);
-          if (availability === 'unknown') unverifiedCount += 1;
-          completed += 1;
-          if (runId === checkRunId.current) {
-            setCheckProgress({ completed, total: urlsToCheck.length });
-          }
+      await runWithConcurrency(urlsToCheck, 4, async (bookmark) => {
+        const availability = await checkUrlAvailability(bookmark.url);
+        if (availability === 'unavailable') unavailableIds.add(bookmark.id);
+        if (availability === 'unknown') unverifiedCount += 1;
+        completed += 1;
+        if (runId === checkRunId.current) {
+          setCheckProgress({ completed, total: urlsToCheck.length });
         }
-      };
-
-      await Promise.all(
-        Array.from(
-          { length: Math.min(4, urlsToCheck.length) },
-          () => checkWorker(),
-        ),
-      );
+      });
       if (runId !== checkRunId.current) return;
 
       setUnavailableBookmarkIds(unavailableIds);
@@ -444,24 +437,16 @@ const BookmarkView: React.FC = () => {
         }
       }
 
-      let nextIndex = 0;
       let completed = 0;
       const inactive: DomainCheckResult[] = [];
       const unverified: DomainCheckResult[] = [];
-      const checkWorker = async () => {
-        while (nextIndex < domains.length) {
-          const domain = domains[nextIndex++];
-          const availability = await checkDomainAvailability(domain.url);
-          if (availability === 'unavailable') inactive.push(domain);
-          if (availability === 'unknown') unverified.push(domain);
-          completed += 1;
-          setDomainCheckProgress({ completed, total: domains.length });
-        }
-      };
-
-      await Promise.all(
-        Array.from({ length: Math.min(4, domains.length) }, () => checkWorker()),
-      );
+      await runWithConcurrency(domains, 4, async (domain) => {
+        const availability = await checkDomainAvailability(domain.url);
+        if (availability === 'unavailable') inactive.push(domain);
+        if (availability === 'unknown') unverified.push(domain);
+        completed += 1;
+        setDomainCheckProgress({ completed, total: domains.length });
+      });
       setInactiveDomains(inactive);
       setUnverifiedDomains(unverified);
       setShowDomainCheckResults(true);
@@ -822,6 +807,14 @@ const BookmarkView: React.FC = () => {
       {/* Bookmarks grid/list */}
       {!loading && !error && (
         <>
+          <BookmarkPagination
+            page={currentPage}
+            pageSize={pageSize}
+            totalItems={filteredBookmarks.length}
+            totalPages={totalPages}
+            onPageChange={(page) => dispatch(setCurrentPage(page))}
+            placement="top"
+          />
           <Grid container spacing={2}>
             {/* Carpetas primero */}
             {visibleSubFolders.map((folder) => (
@@ -867,19 +860,14 @@ const BookmarkView: React.FC = () => {
             )}
           </Grid>
 
-          {/* Pagination */}
-          {totalPages > 1 && (
-            <Box sx={{ display: 'flex', justifyContent: 'center', mt: 3 }}>
-              <Pagination
-                count={totalPages}
-                page={currentPage}
-                onChange={handlePageChange}
-                color="primary"
-                showFirstButton
-                showLastButton
-              />
-            </Box>
-          )}
+          <BookmarkPagination
+            page={currentPage}
+            pageSize={pageSize}
+            totalItems={filteredBookmarks.length}
+            totalPages={totalPages}
+            onPageChange={(page) => dispatch(setCurrentPage(page))}
+            placement="bottom"
+          />
         </>
       )}
 

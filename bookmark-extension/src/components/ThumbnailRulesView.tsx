@@ -23,8 +23,8 @@ import {
   Typography,
 } from '@mui/material';
 import { Add, Close, Delete, Edit, Search } from '@mui/icons-material';
-import { DEFAULT_THUMBNAIL_RULES, validateThumbnailRule } from '../utils/thumbnailUtils';
-import type { ThumbnailRule } from '../utils/thumbnailUtils';
+import { DEFAULT_THUMBNAIL_RULES, validateThumbnailRule } from '../utils/media/thumbnailRuleUtils';
+import type { ThumbnailRule } from '../utils/media/thumbnailRuleUtils';
 
 interface ThumbnailRulesViewProps {
   rules: ThumbnailRule[];

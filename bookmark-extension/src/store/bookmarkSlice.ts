@@ -61,17 +61,46 @@ const mergeStoredMetadata = (
   });
 };
 
+const upsertStoredBookmark = (
+  storedBookmarks: Bookmark[],
+  bookmark: Bookmark,
+): Bookmark[] => {
+  const index = storedBookmarks.findIndex((item) => item.id === bookmark.id);
+  if (index < 0) return [...storedBookmarks, bookmark];
+  return storedBookmarks.map((item, itemIndex) =>
+    itemIndex === index ? bookmark : item,
+  );
+};
+
 const removeNodeFromTree = (
   nodes: chrome.bookmarks.BookmarkTreeNode[],
   nodeId: string,
+): chrome.bookmarks.BookmarkTreeNode[] =>
+  nodes
+    .filter((node) => node.id !== nodeId)
+    .map((node) =>
+      node.children
+        ? { ...node, children: removeNodeFromTree(node.children, nodeId) }
+        : node,
+    );
+
+const replaceBookmarkInState = (
+  state: BookmarkState,
+  bookmark: Bookmark,
 ): void => {
-  nodes.forEach((node) => {
-    if (node.children) {
-      node.children = node.children.filter((child) => child.id !== nodeId);
-      removeNodeFromTree(node.children, nodeId);
-    }
-  });
+  const index = state.bookmarks.findIndex((item) => item.id === bookmark.id);
+  if (index >= 0) state.bookmarks[index] = bookmark;
 };
+
+const DEFAULT_CATEGORIES: Category[] = [
+  { id: "1", name: "Trabajo", color: "#1976d2", usageCount: 0 },
+  { id: "2", name: "Personal", color: "#388e3c", usageCount: 0 },
+  { id: "3", name: "Desarrollo", color: "#f57c00", usageCount: 0 },
+  { id: "4", name: "Noticias", color: "#7b1fa2", usageCount: 0 },
+  { id: "5", name: "Herramientas", color: "#0097a7", usageCount: 0 },
+  { id: "6", name: "Educación", color: "#c62828", usageCount: 0 },
+  { id: "7", name: "Entretenimiento", color: "#fbc02d", usageCount: 0 },
+];
 
 /** Load the bookmark tree and all bookmark metadata once for folder filtering. */
 export const fetchTreeAndBookmarks = createAsyncThunk(
@@ -148,17 +177,9 @@ export const fetchCategories = createAsyncThunk(
     try {
       const categories = await loadCategories();
       if (categories.length === 0) {
-        const defaultCategories: Category[] = [
-          { id: "1", name: "Trabajo", color: "#1976d2", usageCount: 0 },
-          { id: "2", name: "Personal", color: "#388e3c", usageCount: 0 },
-          { id: "3", name: "Desarrollo", color: "#f57c00", usageCount: 0 },
-          { id: "4", name: "Noticias", color: "#7b1fa2", usageCount: 0 },
-          { id: "5", name: "Herramientas", color: "#0097a7", usageCount: 0 },
-          { id: "6", name: "Educación", color: "#c62828", usageCount: 0 },
-          { id: "7", name: "Entretenimiento", color: "#fbc02d", usageCount: 0 },
-        ];
-        await saveCategories(defaultCategories);
-        return defaultCategories;
+        const categories = DEFAULT_CATEGORIES.map((category) => ({ ...category }));
+        await saveCategories(categories);
+        return categories;
       }
       return categories;
     } catch (error) {
@@ -175,10 +196,7 @@ export const updateBookmark = createAsyncThunk(
     try {
       await chrome.bookmarks.update(bookmark.id, { title: bookmark.title });
       const storedBookmarks = await loadBookmarks();
-      const idx = storedBookmarks.findIndex((b) => b.id === bookmark.id);
-      if (idx >= 0) storedBookmarks[idx] = bookmark;
-      else storedBookmarks.push(bookmark);
-      await saveBookmarks(storedBookmarks);
+      await saveBookmarks(upsertStoredBookmark(storedBookmarks, bookmark));
       return bookmark;
     } catch (error) {
       return rejectWithValue(
@@ -205,10 +223,7 @@ export const addCategoryToBookmark = createAsyncThunk(
           : [...bookmark.categories, category],
       };
       const stored = await loadBookmarks();
-      const index = stored.findIndex((item) => item.id === bookmarkId);
-      if (index >= 0) stored[index] = updated;
-      else stored.push(updated);
-      await saveBookmarks(stored);
+      await saveBookmarks(upsertStoredBookmark(stored, updated));
       return updated;
     } catch (error) {
       return rejectWithValue(error instanceof Error ? error.message : "Unknown error");
@@ -231,10 +246,7 @@ export const removeCategoryFromBookmark = createAsyncThunk(
         categories: bookmark.categories.filter((item) => item !== category),
       };
       const stored = await loadBookmarks();
-      const index = stored.findIndex((item) => item.id === bookmarkId);
-      if (index >= 0) stored[index] = updated;
-      else stored.push(updated);
-      await saveBookmarks(stored);
+      await saveBookmarks(upsertStoredBookmark(stored, updated));
       return updated;
     } catch (error) {
       return rejectWithValue(error instanceof Error ? error.message : "Unknown error");
@@ -295,10 +307,7 @@ export const moveToDeadFolder = createAsyncThunk(
         folderId: deadFolder.id,
         folderName: "Caídos",
       };
-      const index = stored.findIndex((item) => item.id === bookmarkId);
-      if (index >= 0) stored[index] = updatedBookmark;
-      else stored.push(updatedBookmark);
-      await saveBookmarks(stored);
+      await saveBookmarks(upsertStoredBookmark(stored, updatedBookmark));
       return { bookmark: updatedBookmark, tree: updatedTree };
     } catch (error) {
       return rejectWithValue(
@@ -328,10 +337,7 @@ export const moveBookmark = createAsyncThunk(
         isDead: false,
       };
       const stored = await loadBookmarks();
-      const index = stored.findIndex((bookmark) => bookmark.id === bookmarkId);
-      if (index >= 0) stored[index] = updatedBookmark;
-      else stored.push(updatedBookmark);
-      await saveBookmarks(stored);
+      await saveBookmarks(upsertStoredBookmark(stored, updatedBookmark));
       return { bookmark: updatedBookmark, tree };
     } catch (error) {
       return rejectWithValue(error instanceof Error ? error.message : "Unknown error");
@@ -392,42 +398,30 @@ const bookmarkSlice = createSlice({
         state.categories = action.payload;
       })
       .addCase(updateBookmark.fulfilled, (state, action) => {
-        const idx = state.bookmarks.findIndex(
-          (b) => b.id === action.payload.id,
-        );
-        if (idx >= 0) state.bookmarks[idx] = action.payload;
+        replaceBookmarkInState(state, action.payload);
       })
       .addCase(addCategoryToBookmark.fulfilled, (state, action) => {
-        const idx = state.bookmarks.findIndex(
-          (bookmark) => bookmark.id === action.payload.id,
-        );
-        if (idx >= 0) state.bookmarks[idx] = action.payload;
+        replaceBookmarkInState(state, action.payload);
       })
       .addCase(removeCategoryFromBookmark.fulfilled, (state, action) => {
-        const idx = state.bookmarks.findIndex(
-          (bookmark) => bookmark.id === action.payload.id,
-        );
-        if (idx >= 0) state.bookmarks[idx] = action.payload;
+        replaceBookmarkInState(state, action.payload);
       })
       .addCase(deleteBookmark.fulfilled, (state, action) => {
         state.bookmarks = state.bookmarks.filter(
           (b) => b.id !== action.payload,
         );
-        removeNodeFromTree(state.rawTree, action.payload);
+        state.rawTree = removeNodeFromTree(state.rawTree, action.payload);
+        state.folders = getAllFolders(state.rawTree);
       })
       .addCase(moveToDeadFolder.fulfilled, (state, action) => {
         state.rawTree = action.payload.tree;
-        const index = state.bookmarks.findIndex(
-          (bookmark) => bookmark.id === action.payload.bookmark.id,
-        );
-        if (index >= 0) state.bookmarks[index] = action.payload.bookmark;
+        state.folders = getAllFolders(action.payload.tree);
+        replaceBookmarkInState(state, action.payload.bookmark);
       })
       .addCase(moveBookmark.fulfilled, (state, action) => {
         state.rawTree = action.payload.tree;
-        const index = state.bookmarks.findIndex(
-          (bookmark) => bookmark.id === action.payload.bookmark.id,
-        );
-        if (index >= 0) state.bookmarks[index] = action.payload.bookmark;
+        state.folders = getAllFolders(action.payload.tree);
+        replaceBookmarkInState(state, action.payload.bookmark);
       });
   },
 });

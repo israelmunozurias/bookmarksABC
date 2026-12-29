@@ -3,8 +3,8 @@ import {
   DEFAULT_THUMBNAIL_RULES,
   isThumbnailRule,
   validateThumbnailRule,
-} from './thumbnailUtils';
-import type { ThumbnailRule } from './thumbnailUtils';
+} from './media/thumbnailRuleUtils';
+import type { ThumbnailRule } from './media/thumbnailRuleUtils';
 
 const STORAGE_KEY_BOOKMARKS = 'bookmarks_data';
 const STORAGE_KEY_CATEGORIES = 'categories_data';
