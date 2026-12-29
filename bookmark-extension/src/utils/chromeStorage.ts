@@ -1,4 +1,4 @@
-import { Bookmark, Category } from '../types/bookmark';
+import { BookmarkMetadata, Category } from '../types/bookmark';
 import {
   DEFAULT_THUMBNAIL_RULES,
   isThumbnailRule,
@@ -12,13 +12,52 @@ const STORAGE_KEY_THUMBNAIL_RULES = 'thumbnail_rules';
 const STORAGE_KEY_THUMBNAIL_RULES_VERSION = 'thumbnail_rules_version';
 const THUMBNAIL_RULES_VERSION = 8;
 
-export const saveBookmarks = async (bookmarks: Bookmark[]): Promise<void> => {
+export const saveBookmarks = async (bookmarks: BookmarkMetadata[]): Promise<void> => {
   await chrome.storage.local.set({ [STORAGE_KEY_BOOKMARKS]: bookmarks });
 };
 
-export const loadBookmarks = async (): Promise<Bookmark[]> => {
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
+
+export const loadBookmarks = async (): Promise<BookmarkMetadata[]> => {
   const result = await chrome.storage.local.get(STORAGE_KEY_BOOKMARKS);
-  return (result[STORAGE_KEY_BOOKMARKS] as Bookmark[] | undefined) ?? [];
+  const stored: unknown = result[STORAGE_KEY_BOOKMARKS];
+  if (!Array.isArray(stored)) return [];
+
+  let hasLegacyFields = false;
+  const bookmarks: BookmarkMetadata[] = [];
+  for (const item of stored) {
+    if (!isRecord(item) || typeof item.id !== 'string') continue;
+    if (
+      'title' in item ||
+      'url' in item ||
+      'folderId' in item ||
+      'folderName' in item ||
+      'dateAdded' in item ||
+      'faviconUrl' in item ||
+      'folderPath' in item ||
+      'isDead' in item
+    ) {
+      hasLegacyFields = true;
+    }
+
+    const metadata: BookmarkMetadata = { id: item.id };
+    if (typeof item.isViewed === 'boolean') metadata.isViewed = item.isViewed;
+    if (Array.isArray(item.categories)) {
+      metadata.categories = item.categories.filter(
+        (category): category is string => typeof category === 'string',
+      );
+    }
+    if (item.favoriteType === 'manual' || item.favoriteType === 'auto') {
+      metadata.favoriteType = item.favoriteType;
+    }
+    bookmarks.push(metadata);
+  }
+
+  if (hasLegacyFields) {
+    await saveBookmarks(bookmarks);
+  }
+  return bookmarks;
 };
 
 export const saveCategories = async (categories: Category[]): Promise<void> => {

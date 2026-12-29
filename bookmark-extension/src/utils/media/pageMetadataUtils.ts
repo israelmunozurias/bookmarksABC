@@ -33,29 +33,52 @@ const normalizeImageUrl = (source: string | null, baseUrl: URL): string | null =
 };
 
 const collectStructuredImages = (value: unknown, images: string[]): void => {
-  if (Array.isArray(value)) {
-    value.forEach((item) => collectStructuredImages(item, images));
-  } else if (value && typeof value === "object") {
-    for (const [key, nestedValue] of Object.entries(value as Record<string, unknown>)) {
-      if (["image", "thumbnailurl", "primaryimageofpage", "contenturl"].includes(key.toLowerCase())) {
-        if (typeof nestedValue === "string") images.push(nestedValue);
-        else if (Array.isArray(nestedValue)) {
-          nestedValue.forEach((item) => {
-            if (typeof item === "string") images.push(item);
-            else if (item && typeof item === "object") {
-              const imageObject = item as Record<string, unknown>;
-              if (typeof imageObject.url === "string") images.push(imageObject.url);
-              if (typeof imageObject.contentUrl === "string") images.push(imageObject.contentUrl);
+  const stack: { value: unknown; key?: string }[] = [{ value }];
+  const imageKeys = new Set([
+    "image",
+    "thumbnailurl",
+    "primaryimageofpage",
+    "contenturl",
+  ]);
+
+  while (stack.length > 0) {
+    const entry = stack.pop();
+    if (!entry) continue;
+    const { value: current, key } = entry;
+    if (key && imageKeys.has(key.toLowerCase())) {
+      if (typeof current === "string") {
+        images.push(current);
+      } else if (Array.isArray(current)) {
+        for (const item of current) {
+          if (typeof item === "string") {
+            images.push(item);
+          } else if (item && typeof item === "object") {
+            const imageObject = item as Record<string, unknown>;
+            if (typeof imageObject.url === "string") images.push(imageObject.url);
+            if (typeof imageObject.contentUrl === "string") {
+              images.push(imageObject.contentUrl);
             }
-          });
+          }
         }
-        else if (nestedValue && typeof nestedValue === "object") {
-          const imageObject = nestedValue as Record<string, unknown>;
-          if (typeof imageObject.url === "string") images.push(imageObject.url);
-          if (typeof imageObject.contentUrl === "string") images.push(imageObject.contentUrl);
+      } else if (current && typeof current === "object") {
+        const imageObject = current as Record<string, unknown>;
+        if (typeof imageObject.url === "string") images.push(imageObject.url);
+        if (typeof imageObject.contentUrl === "string") {
+          images.push(imageObject.contentUrl);
         }
-      } else {
-        collectStructuredImages(nestedValue, images);
+      }
+      continue;
+    }
+
+    if (Array.isArray(current)) {
+      for (let index = current.length - 1; index >= 0; index -= 1) {
+        stack.push({ value: current[index] });
+      }
+    } else if (current && typeof current === "object") {
+      const entries = Object.entries(current as Record<string, unknown>);
+      for (let index = entries.length - 1; index >= 0; index -= 1) {
+        const [nestedKey, nestedValue] = entries[index];
+        stack.push({ value: nestedValue, key: nestedKey });
       }
     }
   }

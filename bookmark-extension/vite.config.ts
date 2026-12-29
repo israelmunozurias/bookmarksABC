@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import { copyFileSync, mkdirSync, existsSync } from 'fs';
 import { resolve } from 'path';
 
-// Plugin to copy manifest.json and background.js to dist after build
+// Plugin to copy extension files that are not Vite entry points.
 function copyExtensionFiles() {
   return {
     name: 'copy-extension-files',
@@ -22,13 +22,6 @@ function copyExtensionFiles() {
         resolve(distDir, 'manifest.json')
       );
       console.log('✅ manifest.json copied to dist/');
-      
-      // Copy background.js
-      copyFileSync(
-        resolve(__dirname, 'public', 'background.js'),
-        resolve(distDir, 'background.js')
-      );
-      console.log('✅ background.js copied to dist/');
       
       // Copy icons if they exist
       const iconsPublicDir = resolve(__dirname, 'public', 'icons');
@@ -53,8 +46,13 @@ export default defineConfig({
     rollupOptions: {
       input: {
         popup: 'index.html',
+        background: 'src/background.ts',
       },
       output: {
+        entryFileNames: (chunk) =>
+          chunk.name === 'background'
+            ? 'background.js'
+            : 'assets/[name]-[hash].js',
         manualChunks(id) {
           if (!id.includes('/node_modules/')) return;
           if (id.includes('/@mui/icons-material/')) return 'mui-icons';

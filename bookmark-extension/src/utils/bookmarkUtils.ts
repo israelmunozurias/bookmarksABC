@@ -66,7 +66,6 @@ const toBookmark = (
   title: node.title || "Sin título",
   url: node.url || "",
   folderId: node.parentId || "",
-  folderPath: "",
   folderName,
   dateAdded: toIsoDate(node.dateAdded),
   isViewed: false,
@@ -76,18 +75,47 @@ const toBookmark = (
   isDead: false,
 });
 
-/** Count bookmarks (leaf nodes) inside a folder recursively */
-const countBookmarksInNode = (
-  node: chrome.bookmarks.BookmarkTreeNode,
-): number => {
-  let count = 0;
-  if (node.url) return 1;
-  if (node.children) {
-    for (const child of node.children) {
-      count += countBookmarksInNode(child);
+const pushInReverse = <T>(stack: T[], items: readonly T[] | undefined): void => {
+  if (!items) return;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    stack.push(items[index]);
+  }
+};
+
+const getBookmarkCounts = (
+  nodes: chrome.bookmarks.BookmarkTreeNode[],
+): Map<string, number> => {
+  const counts = new Map<string, number>();
+  const stack: { node: chrome.bookmarks.BookmarkTreeNode; expanded: boolean }[] = [];
+  for (let index = nodes.length - 1; index >= 0; index -= 1) {
+    stack.push({ node: nodes[index], expanded: false });
+  }
+
+  while (stack.length > 0) {
+    const entry = stack.pop();
+    if (!entry) continue;
+    const { node, expanded } = entry;
+    if (node.url) {
+      continue;
+    } else if (expanded) {
+      counts.set(
+        node.id,
+        (node.children ?? []).reduce(
+          (total, child) =>
+            total + (child.url ? 1 : (counts.get(child.id) ?? 0)),
+          0,
+        ),
+      );
+    } else {
+      stack.push({ node, expanded: true });
+      if (node.children) {
+        for (let index = node.children.length - 1; index >= 0; index -= 1) {
+          stack.push({ node: node.children[index], expanded: false });
+        }
+      }
     }
   }
-  return count;
+  return counts;
 };
 
 /** Get all folder nodes at root level for navigation sidebar */
@@ -95,31 +123,22 @@ export const getAllFolders = (
   nodes: chrome.bookmarks.BookmarkTreeNode[],
 ): FolderNode[] => {
   const result: FolderNode[] = [];
-
-  const traverse = (
-    nodeList: chrome.bookmarks.BookmarkTreeNode[],
-    parentPath: string,
-  ) => {
-    for (const node of nodeList) {
-      if (!node.url && node.children) {
-        const path = parentPath
-          ? `${parentPath} / ${node.title}`
-          : node.title || "";
-        result.push({
-          id: node.id,
-          title: node.title || "Sin nombre",
-          parentId: node.parentId || null,
-          children: [],
-          bookmarkCount: countBookmarksInNode(node),
-        });
-        if (node.children) {
-          traverse(node.children, path);
-        }
-      }
+  const bookmarkCounts = getBookmarkCounts(nodes);
+  const stack: chrome.bookmarks.BookmarkTreeNode[] = [];
+  pushInReverse(stack, nodes);
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node) continue;
+    if (!node.url && node.children) {
+      result.push({
+        id: node.id,
+        title: node.title || "Sin nombre",
+        parentId: node.parentId || null,
+        bookmarkCount: bookmarkCounts.get(node.id) ?? 0,
+      });
+      pushInReverse(stack, node.children);
     }
-  };
-
-  traverse(nodes, "");
+  }
   return result;
 };
 
@@ -139,17 +158,36 @@ export const getBookmarksFromFolder = (
   return bookmarks;
 };
 
-/** Obtener TODOS los bookmarks del árbol de forma recursiva */
+export const getAllBookmarkNodes = (
+  nodes: chrome.bookmarks.BookmarkTreeNode[],
+): chrome.bookmarks.BookmarkTreeNode[] => {
+  const bookmarks: chrome.bookmarks.BookmarkTreeNode[] = [];
+  const stack: chrome.bookmarks.BookmarkTreeNode[] = [];
+  pushInReverse(stack, nodes);
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node) continue;
+    if (node.url) bookmarks.push(node);
+    if (node.children) pushInReverse(stack, node.children);
+  }
+  return bookmarks;
+};
+
+/** Obtener todos los bookmarks del árbol sin depender de la profundidad de carpetas. */
 export const getAllBookmarksRecursive = (
   nodes: chrome.bookmarks.BookmarkTreeNode[],
 ): Bookmark[] => {
   const bookmarks: Bookmark[] = [];
-  for (const node of nodes) {
+  const stack: chrome.bookmarks.BookmarkTreeNode[] = [];
+  pushInReverse(stack, nodes);
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node) continue;
     if (node.url) {
       bookmarks.push(toBookmark(node));
     }
     if (node.children) {
-      bookmarks.push(...getAllBookmarksRecursive(node.children));
+      pushInReverse(stack, node.children);
     }
   }
   return bookmarks;
@@ -160,28 +198,27 @@ export const buildBreadcrumbs = (
   folderId: string,
   allNodes: chrome.bookmarks.BookmarkTreeNode[],
 ): chrome.bookmarks.BookmarkTreeNode[] => {
-  const breadcrumbs: chrome.bookmarks.BookmarkTreeNode[] = [];
-
-  const findPath = (
-    nodes: chrome.bookmarks.BookmarkTreeNode[],
-    targetId: string,
-    path: chrome.bookmarks.BookmarkTreeNode[],
-  ): boolean => {
-    for (const node of nodes) {
-      const currentPath = [...path, node];
-      if (node.id === targetId) {
-        breadcrumbs.push(...currentPath);
-        return true;
-      }
-      if (node.children && findPath(node.children, targetId, currentPath)) {
-        return true;
-      }
+  const nodesById = new Map<string, chrome.bookmarks.BookmarkTreeNode>();
+  const stack: chrome.bookmarks.BookmarkTreeNode[] = [];
+  pushInReverse(stack, allNodes);
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node) continue;
+    nodesById.set(node.id, node);
+    if (node.children) {
+      pushInReverse(stack, node.children);
     }
-    return false;
-  };
+  }
 
-  findPath(allNodes, folderId, []);
-  return breadcrumbs;
+  const breadcrumbs: chrome.bookmarks.BookmarkTreeNode[] = [];
+  const seen = new Set<string>();
+  let node = nodesById.get(folderId);
+  while (node && !seen.has(node.id)) {
+    breadcrumbs.push(node);
+    seen.add(node.id);
+    node = node.parentId ? nodesById.get(node.parentId) : undefined;
+  }
+  return breadcrumbs.reverse();
 };
 
 /** Get a single node by ID */
@@ -189,11 +226,14 @@ export const getNodeById = (
   nodes: chrome.bookmarks.BookmarkTreeNode[],
   targetId: string,
 ): chrome.bookmarks.BookmarkTreeNode | null => {
-  for (const node of nodes) {
+  const stack: chrome.bookmarks.BookmarkTreeNode[] = [];
+  pushInReverse(stack, nodes);
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node) continue;
     if (node.id === targetId) return node;
     if (node.children) {
-      const found = getNodeById(node.children, targetId);
-      if (found) return found;
+      pushInReverse(stack, node.children);
     }
   }
   return null;
@@ -203,36 +243,102 @@ export const getBookmarkIdsInSubtree = (
   node: chrome.bookmarks.BookmarkTreeNode,
 ): Set<string> => {
   const ids = new Set<string>();
-  const collect = (current: chrome.bookmarks.BookmarkTreeNode) => {
+  const stack = [node];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current) continue;
     if (current.url) {
       ids.add(current.id);
-      return;
+      continue;
     }
-    current.children?.forEach(collect);
-  };
-  collect(node);
+    if (current.children) {
+      for (const child of current.children) {
+        stack.push(child);
+      }
+    }
+  }
   return ids;
+};
+
+export const getFolderAndDescendantIds = (
+  folders: FolderNode[],
+  folderId: string,
+): Set<string> => {
+  const childrenByParent = new Map<string, string[]>();
+  for (const folder of folders) {
+    if (!folder.parentId) continue;
+    const children = childrenByParent.get(folder.parentId) ?? [];
+    children.push(folder.id);
+    childrenByParent.set(folder.parentId, children);
+  }
+
+  const ids = new Set<string>();
+  const stack = [folderId];
+  while (stack.length > 0) {
+    const currentId = stack.pop();
+    if (!currentId || ids.has(currentId)) continue;
+    ids.add(currentId);
+    for (const childId of childrenByParent.get(currentId) ?? []) {
+      stack.push(childId);
+    }
+  }
+  return ids;
+};
+
+export const buildFolderBreadcrumbs = (
+  folderId: string,
+  folders: FolderNode[],
+): FolderNode[] => {
+  const foldersById = new Map(folders.map((folder) => [folder.id, folder]));
+  const breadcrumbs: FolderNode[] = [];
+  const seen = new Set<string>();
+  let folder = foldersById.get(folderId);
+  while (folder && !seen.has(folder.id)) {
+    breadcrumbs.push(folder);
+    seen.add(folder.id);
+    folder = folder.parentId ? foldersById.get(folder.parentId) : undefined;
+  }
+  return breadcrumbs.reverse();
+};
+
+export const getFolderMenuItemsFromFolders = (
+  folders: FolderNode[],
+): { id: string; title: string; level: number }[] => {
+  const depthById = new Map<string, number>();
+  return folders.map((folder) => {
+    const parentDepth = folder.parentId
+      ? depthById.get(folder.parentId)
+      : undefined;
+    const level = parentDepth === undefined ? 0 : parentDepth + 1;
+    depthById.set(folder.id, level);
+    return { id: folder.id, title: folder.title, level };
+  });
 };
 
 export const getFolderMenuItems = (
   nodes: chrome.bookmarks.BookmarkTreeNode[],
 ): { id: string; title: string; level: number }[] => {
   const items: { id: string; title: string; level: number }[] = [];
-  const traverse = (
-    currentNodes: chrome.bookmarks.BookmarkTreeNode[],
-    level: number,
-  ) => {
-    currentNodes.forEach((node) => {
-      if (node.url) return;
-      items.push({
-        id: node.id,
-        title: node.title || "Sin nombre",
-        level,
-      });
-      if (node.children) traverse(node.children, level + 1);
+  const stack: { node: chrome.bookmarks.BookmarkTreeNode; level: number }[] = [];
+  for (let index = nodes.length - 1; index >= 0; index -= 1) {
+    stack.push({ node: nodes[index], level: 0 });
+  }
+  while (stack.length > 0) {
+    const entry = stack.pop();
+    if (!entry) continue;
+    const { node, level } = entry;
+    if (node.url) continue;
+    items.push({
+      id: node.id,
+      title: node.title || "Sin nombre",
+      level,
     });
-  };
-  traverse(nodes, 0);
+    if (node.children) {
+      for (let index = node.children.length - 1; index >= 0; index -= 1) {
+        stack.push({ node: node.children[index], level: level + 1 });
+      }
+    }
+  }
   return items;
 };
 

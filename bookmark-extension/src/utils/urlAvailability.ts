@@ -24,7 +24,7 @@ const requestStatus = async (
   method: 'HEAD' | 'GET',
 ): Promise<number | null> => {
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 8000);
+  const timeout = globalThis.setTimeout(() => controller.abort(), 8000);
   try {
     const response = await fetch(url, {
       method,
@@ -35,7 +35,7 @@ const requestStatus = async (
     });
     return response.type === 'opaque' ? null : response.status;
   } finally {
-    window.clearTimeout(timeout);
+    globalThis.clearTimeout(timeout);
     controller.abort();
   }
 };
@@ -45,6 +45,98 @@ const classifyStatus = (status: number | null): UrlAvailability => {
     return 'unknown';
   }
   return status >= 200 && status < 400 ? 'available' : 'unavailable';
+};
+
+const SOFT_404_PATTERN =
+  /\b(?:not found|not available|does not exist|doesn't exist|no longer available|has been deleted|has been removed|was deleted|was removed|is unavailable)\b/i;
+
+const isSoft404Page = (html: string): boolean => {
+  const source = html
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ');
+  const signals: string[] = [];
+  const headingPattern = /<(title|h1|h2)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+  for (const match of source.matchAll(headingPattern)) {
+    signals.push(match[2]);
+  }
+  const errorRegionPattern =
+    /<[a-z][\w-]*\b[^>]*(?:id|class)\s*=\s*["'][^"']*(?:error|not.?found|deleted|removed|unavailable)[^"']*["'][^>]*>([\s\S]{0,4096}?)/gi;
+  for (const match of source.matchAll(errorRegionPattern)) {
+    signals.push(match[1]);
+  }
+  const normalizedText = signals
+    .join(' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;|&#160;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/\s+/g, ' ');
+  return SOFT_404_PATTERN.test(normalizedText);
+};
+
+const readResponsePrefix = async (
+  response: Response,
+  maxBytes = 256 * 1024,
+): Promise<string> => {
+  if (!response.body) return response.text();
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytesRead = 0;
+  try {
+    while (bytesRead < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const remaining = maxBytes - bytesRead;
+      const chunk = value.length > remaining ? value.slice(0, remaining) : value;
+      chunks.push(chunk);
+      bytesRead += chunk.length;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const prefix = new Uint8Array(bytesRead);
+  let offset = 0;
+  for (const chunk of chunks) {
+    prefix.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return new TextDecoder().decode(prefix);
+};
+
+const checkPageAvailability = async (url: URL): Promise<UrlAvailability> => {
+  const controller = new AbortController();
+  const timeout = globalThis.setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(url.href, {
+      method: 'GET',
+      credentials: 'omit',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (response.type === 'opaque') return 'unknown';
+    const status = classifyStatus(response.status);
+    if (status !== 'available') return status;
+
+    const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+    if (
+      contentType &&
+      !contentType.includes('text/html') &&
+      !contentType.includes('application/xhtml+xml') &&
+      !contentType.includes('text/plain')
+    ) {
+      return 'available';
+    }
+
+    return isSoft404Page(await readResponsePrefix(response))
+      ? 'unavailable'
+      : 'available';
+  } catch {
+    return 'unknown';
+  } finally {
+    globalThis.clearTimeout(timeout);
+    controller.abort();
+  }
 };
 
 export const checkUrlAvailability = async (
@@ -60,26 +152,28 @@ export const checkUrlAvailability = async (
     return 'unknown';
   }
 
-  let headStatus: number | null;
+  let status: number | null;
   try {
-    headStatus = await requestStatus(parsedUrl.href, 'HEAD');
+    status = await requestStatus(parsedUrl.href, 'HEAD');
   } catch {
     try {
-      return classifyStatus(await requestStatus(parsedUrl.href, 'GET'));
+      status = await requestStatus(parsedUrl.href, 'GET');
     } catch {
       return 'unavailable';
     }
   }
 
-  if (headStatus === 405 || headStatus === 501 || headStatus === null) {
+  if (status === 405 || status === 501 || status === null) {
     try {
-      return classifyStatus(await requestStatus(parsedUrl.href, 'GET'));
+      status = await requestStatus(parsedUrl.href, 'GET');
     } catch {
       return 'unavailable';
     }
   }
 
-  return classifyStatus(headStatus);
+  const availability = classifyStatus(status);
+  if (availability !== 'available') return availability;
+  return checkPageAvailability(parsedUrl);
 };
 
 export const checkDomainAvailability = async (

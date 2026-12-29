@@ -30,7 +30,9 @@ import {
   Close,
 } from '@mui/icons-material';
 import { Bookmark } from '../types/bookmark';
-import { getNodeById, getSortedCategories } from '../utils/bookmarkUtils';
+import {
+  getSortedCategories,
+} from '../utils/bookmarkUtils';
 import {
   getThumbnailData,
   isDirectVideo,
@@ -48,13 +50,15 @@ import {
   updateBookmark,
   moveBookmark,
 } from '../store/bookmarkSlice';
-import { getFolderMenuItems } from '../utils/bookmarkUtils';
 import WebsitePreview from './WebsitePreview';
 
 interface BookmarkCardProps {
   bookmark: Bookmark;
   thumbnailRules: ThumbnailRule[];
   iframeDomains: string[];
+  folderMenuItems: { id: string; title: string; level: number }[];
+  bookmarkFolderName: string;
+  onDismissDetected?: () => void;
 }
 
 interface VideoMetadata {
@@ -73,6 +77,7 @@ interface ExternalEmbedMetadata {
 }
 
 const embedMetadataCache = new Map<string, VideoPageMetadata>();
+const EMBED_METADATA_CACHE_LIMIT = 100;
 
 const formatVideoDuration = (duration: number): string => {
   if (!Number.isFinite(duration) || duration < 0) return '';
@@ -90,15 +95,17 @@ const formatVideoDuration = (duration: number): string => {
 const URL_DISPLAY_LIMIT = 60;
 const TITLE_DISPLAY_LIMIT = 40;
 
-const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark, thumbnailRules, iframeDomains }) => {
+const BookmarkCard: React.FC<BookmarkCardProps> = ({
+  bookmark,
+  thumbnailRules,
+  iframeDomains,
+  folderMenuItems,
+  bookmarkFolderName,
+  onDismissDetected,
+}) => {
   const theme = useTheme();
   const dispatch = useAppDispatch();
-  const { categories, rawTree } = useAppSelector((state) => state.bookmarks);
-  const folders = useMemo(() => getFolderMenuItems(rawTree), [rawTree]);
-  const bookmarkFolderName = useMemo(
-    () => getNodeById(rawTree, bookmark.folderId)?.title || bookmark.folderName || 'Sin carpeta',
-    [rawTree, bookmark.folderId, bookmark.folderName],
-  );
+  const categories = useAppSelector((state) => state.bookmarks.categories);
 
 
   const [showCategoryDialog, setShowCategoryDialog] = useState(false);
@@ -261,25 +268,36 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark, thumbnailRules, i
 
                 const videoObjects: Record<string, unknown>[] = [];
                 const collectVideoObjects = (value: unknown) => {
-                  if (Array.isArray(value)) {
-                    value.forEach(collectVideoObjects);
-                    return;
+                  const pending = [value];
+                  while (pending.length > 0) {
+                    const current = pending.pop();
+                    if (Array.isArray(current)) {
+                      for (let index = current.length - 1; index >= 0; index -= 1) {
+                        pending.push(current[index]);
+                      }
+                      continue;
+                    }
+                    if (!current || typeof current !== 'object') continue;
+
+                    const record = current as Record<string, unknown>;
+                    const type = record['@type'];
+                    if (
+                      (typeof type === 'string' &&
+                        type.toLowerCase() === 'videoobject') ||
+                      (Array.isArray(type) &&
+                        type.some(
+                          (item) =>
+                            typeof item === 'string' &&
+                            item.toLowerCase() === 'videoobject',
+                        ))
+                    ) {
+                      videoObjects.push(record);
+                    }
+                    const values = Object.values(record);
+                    for (let index = values.length - 1; index >= 0; index -= 1) {
+                      pending.push(values[index]);
+                    }
                   }
-                  if (!value || typeof value !== 'object') return;
-                  const record = value as Record<string, unknown>;
-                  const type = record['@type'];
-                  if (
-                    (typeof type === 'string' && type.toLowerCase() === 'videoobject') ||
-                    (Array.isArray(type) &&
-                      type.some(
-                        (item) =>
-                          typeof item === 'string' &&
-                          item.toLowerCase() === 'videoobject',
-                      ))
-                  ) {
-                    videoObjects.push(record);
-                  }
-                  Object.values(record).forEach(collectVideoObjects);
                 };
 
                 document
@@ -370,6 +388,10 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark, thumbnailRules, i
               metadata.height !== null),
         );
       const metadata = frameMetadata ?? await fetchVideoPageMetadata(url.href);
+      if (embedMetadataCache.size >= EMBED_METADATA_CACHE_LIMIT) {
+        const oldestKey = embedMetadataCache.keys().next().value;
+        if (oldestKey) embedMetadataCache.delete(oldestKey);
+      }
       embedMetadataCache.set(url.href, metadata);
       setExternalEmbedMetadata({
         url: url.href,
@@ -517,6 +539,16 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark, thumbnailRules, i
                 sx={{ minWidth: 28, p: 0, lineHeight: 1.2, flexShrink: 0 }}
               >
                 {titleExpanded ? 'menos' : '...'}
+              </Button>
+            )}
+            {onDismissDetected && (
+              <Button
+                size="small"
+                startIcon={<Close />}
+                onClick={onDismissDetected}
+                sx={{ flexShrink: 0, minWidth: 'auto', px: 0.75 }}
+              >
+                Ocultar
               </Button>
             )}
           </Box>
@@ -943,7 +975,7 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark, thumbnailRules, i
         </DialogTitle>
         <DialogContent>
           <List disablePadding>
-            {folders.map((folder) => (
+            {showMoveDialog && folderMenuItems.map((folder) => (
               <ListItemButton
                 key={folder.id}
                 onClick={() => {
@@ -1010,4 +1042,4 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({ bookmark, thumbnailRules, i
   );
 };
 
-export default BookmarkCard;
+export default React.memo(BookmarkCard);

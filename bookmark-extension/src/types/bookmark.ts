@@ -4,7 +4,6 @@ export interface Bookmark {
   title: string;
   url: string;
   folderId: string;
-  folderPath: string;
   folderName: string;
   dateAdded: string;
   isViewed: boolean;
@@ -12,6 +11,13 @@ export interface Bookmark {
   categories: string[];
   favoriteType: "manual" | "auto";
   isDead: boolean;
+}
+
+export interface BookmarkMetadata {
+  id: string;
+  isViewed?: boolean;
+  categories?: string[];
+  favoriteType?: "manual" | "auto";
 }
 
 /** A folder node in the bookmark tree */
@@ -28,7 +34,6 @@ export interface FolderNode {
   id: string;
   title: string;
   parentId: string | null;
-  children: FolderNode[];
   bookmarkCount: number;
 }
 
