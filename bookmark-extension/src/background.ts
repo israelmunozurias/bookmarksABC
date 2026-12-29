@@ -1,5 +1,6 @@
 import { getAllBookmarkNodes } from './utils/bookmarkUtils';
 import { checkUrlAvailability, runWithConcurrency } from './utils/urlAvailability';
+import type { UrlAvailabilityMethod } from './utils/urlAvailability';
 import {
   DEAD_URL_SCAN_ALARM_NAME,
   DEAD_URL_SCAN_PROTOCOL_VERSION,
@@ -8,9 +9,10 @@ import {
 } from './types/deadUrlScan';
 import type { DeadUrlScanScope, DeadUrlScanState } from './types/deadUrlScan';
 
-const BATCH_SIZE = 8;
-const SCAN_CONCURRENCY = 4;
-const NEXT_BATCH_DELAY_MS = 30_000;
+const BATCH_SIZE = 12;
+const SCAN_CONCURRENCY = 6;
+const SCAN_RECOVERY_DELAY_MS = 30_000;
+const SCAN_METHOD_PREFERENCES_KEY = 'dead_url_scan_method_preferences';
 
 let stopRequested = false;
 let currentBatch: Promise<void> | null = null;
@@ -25,6 +27,21 @@ const readScanState = async (): Promise<DeadUrlScanState> => {
 
 const saveScanState = async (state: DeadUrlScanState): Promise<void> => {
   await chrome.storage.local.set({ [DEAD_URL_SCAN_STORAGE_KEY]: state });
+};
+
+const readScanMethodPreferences = async (): Promise<
+  Map<string, UrlAvailabilityMethod>
+> => {
+  const stored = await chrome.storage.local.get(SCAN_METHOD_PREFERENCES_KEY);
+  const value: unknown = stored[SCAN_METHOD_PREFERENCES_KEY];
+  const preferences = new Map<string, UrlAvailabilityMethod>();
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return preferences;
+  }
+  for (const [origin, method] of Object.entries(value)) {
+    if (method === 'HEAD') preferences.set(origin, method);
+  }
+  return preferences;
 };
 
 const getDeadFolderContainerIds = (
@@ -78,11 +95,13 @@ const saveScanError = async (error: unknown): Promise<void> => {
   await chrome.alarms.clear(DEAD_URL_SCAN_ALARM_NAME);
 };
 
-const runScanBatch = async (): Promise<void> => {
+const runScanBatch = async (
+  methodPreferences: Map<string, UrlAvailabilityMethod>,
+): Promise<void> => {
   const state = await readScanState();
   if (state.status !== 'running') return;
   await chrome.alarms.create(DEAD_URL_SCAN_ALARM_NAME, {
-    when: Date.now() + NEXT_BATCH_DELAY_MS,
+    when: Date.now() + SCAN_RECOVERY_DELAY_MS,
   });
 
   const batchIds = state.bookmarkIds.slice(
@@ -111,7 +130,17 @@ const runScanBatch = async (): Promise<void> => {
     DeadUrlScanState['results'][string] | null
   >();
   await runWithConcurrency(candidates, SCAN_CONCURRENCY, async (bookmark) => {
-    const availability = await checkUrlAvailability(bookmark.url);
+    const origin = new URL(bookmark.url).origin;
+    const check = await checkUrlAvailability(
+      bookmark.url,
+      methodPreferences.get(origin) ?? 'GET',
+    );
+    if (check.method === 'HEAD') {
+      methodPreferences.set(origin, 'HEAD');
+    } else if (check.method === 'GET') {
+      methodPreferences.delete(origin);
+    }
+    const availability = check.availability;
     if (availability === 'unavailable') {
       batchResults.set(bookmark.id, {
         url: bookmark.url,
@@ -120,6 +149,9 @@ const runScanBatch = async (): Promise<void> => {
     } else if (availability === 'available') {
       batchResults.set(bookmark.id, null);
     }
+  });
+  await chrome.storage.local.set({
+    [SCAN_METHOD_PREFERENCES_KEY]: Object.fromEntries(methodPreferences),
   });
 
   const latestState = await readScanState();
@@ -155,16 +187,23 @@ const runScanBatch = async (): Promise<void> => {
 
   if (status === 'running') {
     await chrome.alarms.create(DEAD_URL_SCAN_ALARM_NAME, {
-      when: Date.now() + NEXT_BATCH_DELAY_MS,
+      when: Date.now() + SCAN_RECOVERY_DELAY_MS,
     });
   } else {
     await chrome.alarms.clear(DEAD_URL_SCAN_ALARM_NAME);
   }
 };
 
-const processNextBatch = async (): Promise<void> => {
+const processScanQueue = async (): Promise<void> => {
   if (currentBatch) return currentBatch;
-  currentBatch = runScanBatch()
+  currentBatch = (async () => {
+    const methodPreferences = await readScanMethodPreferences();
+    let state = await readScanState();
+    while (state.status === 'running' && !stopRequested) {
+      await runScanBatch(methodPreferences);
+      state = await readScanState();
+    }
+  })()
     .catch(async (error: unknown) => {
       await saveScanError(error);
     })
@@ -216,7 +255,7 @@ const startScan = async (
     error: null,
   };
   await saveScanState(nextState);
-  if (nextState.status === 'running') await processNextBatch();
+  if (nextState.status === 'running') void processScanQueue();
   return { scope, total: nextState.bookmarkIds.length };
 };
 
@@ -287,7 +326,7 @@ chrome.action.onClicked.addListener(() => {
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === DEAD_URL_SCAN_ALARM_NAME) {
-    void processNextBatch();
+    void processScanQueue();
   }
 });
 

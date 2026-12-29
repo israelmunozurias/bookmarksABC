@@ -1,4 +1,10 @@
 export type UrlAvailability = 'available' | 'unavailable' | 'unknown';
+export type UrlAvailabilityMethod = 'GET' | 'HEAD';
+
+export interface UrlAvailabilityCheck {
+  availability: UrlAvailability;
+  method: UrlAvailabilityMethod | null;
+}
 
 export const runWithConcurrency = async <T>(
   items: T[],
@@ -141,39 +147,46 @@ const checkPageAvailability = async (url: URL): Promise<UrlAvailability> => {
 
 export const checkUrlAvailability = async (
   url: string,
-): Promise<UrlAvailability> => {
+  preferredMethod: UrlAvailabilityMethod = 'GET',
+): Promise<UrlAvailabilityCheck> => {
   let parsedUrl: URL;
   try {
     parsedUrl = new URL(url);
   } catch {
-    return 'unavailable';
+    return { availability: 'unavailable', method: null };
   }
   if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-    return 'unknown';
+    return { availability: 'unknown', method: null };
   }
 
-  let status: number | null;
-  try {
-    status = await requestStatus(parsedUrl.href, 'HEAD');
-  } catch {
+  if (preferredMethod === 'HEAD') {
     try {
-      status = await requestStatus(parsedUrl.href, 'GET');
+      const status = await requestStatus(parsedUrl.href, 'HEAD');
+      if (status === 404 || status === 410) {
+        return { availability: 'unavailable', method: 'HEAD' };
+      }
     } catch {
-      return 'unavailable';
+      // Fall back to GET when HEAD is unsupported or unavailable.
     }
   }
 
-  if (status === 405 || status === 501 || status === null) {
+  const availability = await checkPageAvailability(parsedUrl);
+  if (availability !== 'unknown') {
+    return { availability, method: 'GET' };
+  }
+
+  if (preferredMethod !== 'HEAD') {
     try {
-      status = await requestStatus(parsedUrl.href, 'GET');
+      const status = await requestStatus(parsedUrl.href, 'HEAD');
+      if (status === 404 || status === 410) {
+        return { availability: 'unavailable', method: 'HEAD' };
+      }
     } catch {
-      return 'unavailable';
+      // Both methods failed; leave the bookmark unverified.
     }
   }
 
-  const availability = classifyStatus(status);
-  if (availability !== 'available') return availability;
-  return checkPageAvailability(parsedUrl);
+  return { availability: 'unknown', method: null };
 };
 
 export const checkDomainAvailability = async (
