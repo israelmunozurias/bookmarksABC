@@ -23,6 +23,8 @@ interface PreviewState {
   error: string | null;
 }
 
+const ALL_HTTP_ORIGINS = ['https://*/*', 'http://*/*'];
+
 const initialState: PreviewState = {
   status: 'loading',
   pageTitle: null,
@@ -80,19 +82,18 @@ const WebsitePreview: React.FC<WebsitePreviewProps> = ({ url, title, faviconUrl,
   const handleAuthorize = async () => {
     setPreview(initialState);
     try {
-      const pageUrl = new URL(url);
       if (typeof chrome === 'undefined' || !chrome.permissions?.request) {
         throw new Error('Abre el gestor desde la extensión instalada en Chrome.');
       }
       const granted = await chrome.permissions.request({
-        origins: [`${pageUrl.origin}/*`],
+        origins: ALL_HTTP_ORIGINS,
       });
       if (!granted) {
         setPreview({
           status: 'permission-required',
           pageTitle: null,
           imageUrl: null,
-          error: 'Se necesita permiso para leer la imagen de vista previa del sitio.',
+          error: 'Se necesita permiso para mostrar vistas previas de todos los sitios.',
         });
         return;
       }
@@ -169,7 +170,7 @@ const WebsitePreview: React.FC<WebsitePreviewProps> = ({ url, title, faviconUrl,
           {preview.status === 'loading' && <CircularProgress size={18} />}
           {preview.status === 'permission-required' && (
             <Button size="small" variant="outlined" startIcon={<OpenInNew />} onClick={() => void handleAuthorize()}>
-              Permitir vista previa
+              Permitir vistas previas en todos los sitios
             </Button>
           )}
           {preview.status === 'error' && (

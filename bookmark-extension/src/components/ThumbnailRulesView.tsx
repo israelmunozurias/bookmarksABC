@@ -294,7 +294,7 @@ const ThumbnailRulesView: React.FC<ThumbnailRulesViewProps> = ({
           Cómo se aplican las reglas
         </Typography>
         <Typography variant="body2" color="text.secondary">
-          Las reglas por dominio tienen prioridad. Para favoritos sin regla se intenta mostrar la imagen Open Graph de la página, sin cargarla en un iframe; puede requerir permiso para leer los metadatos del sitio.
+          Las reglas por dominio tienen prioridad. Para favoritos sin regla se intenta mostrar la imagen Open Graph de la página, sin cargarla en un iframe. Al permitir el acceso desde una vista previa, se habilita para todos los sitios en una sola autorización.
         </Typography>
         <Button size="small" sx={{ mt: 1 }} onClick={() => setRestoreConfirmOpen(true)} disabled={saving}>
           Restaurar reglas iniciales

@@ -11,6 +11,8 @@ export interface Bookmark {
   categories: string[];
   favoriteType: "manual" | "auto";
   isDead: boolean;
+  contentType: string;
+  rating: number;
 }
 
 export interface BookmarkMetadata {
@@ -18,6 +20,8 @@ export interface BookmarkMetadata {
   isViewed?: boolean;
   categories?: string[];
   favoriteType?: "manual" | "auto";
+  contentType?: string;
+  rating?: number;
 }
 
 /** A folder node in the bookmark tree */

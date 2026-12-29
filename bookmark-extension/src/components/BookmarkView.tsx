@@ -43,10 +43,10 @@ import {
   ExpandMore,
   ExpandLess,
   Language,
-  LinkOff,
   Visibility,
   PlayArrow,
   Stop,
+  DriveFileMove,
 } from '@mui/icons-material';
 import BookmarkCard from './BookmarkCard';
 import FolderCard from './FolderCard';
@@ -56,12 +56,15 @@ import {
   fetchTreeAndBookmarks,
   fetchCategories,
   navigateToFolder,
+  moveBookmarksToDeadFolder,
   setSearchQuery,
   setCurrentPage,
   setPageSize,
 } from '../store/bookmarkSlice';
 import { ViewMode, SortOption, Bookmark } from '../types/bookmark';
 import {
+  DEAD_URL_SCAN_ALARM_NAME,
+  DEAD_URL_SCAN_PROTOCOL_VERSION,
   createEmptyDeadUrlScanState,
   DEAD_URL_SCAN_STORAGE_KEY,
 } from '../types/deadUrlScan';
@@ -69,12 +72,14 @@ import type { DeadUrlScanState } from '../types/deadUrlScan';
 import { DEFAULT_THUMBNAIL_RULES } from '../utils/media/thumbnailRuleUtils';
 import type { ThumbnailRule } from '../utils/media/thumbnailRuleUtils';
 import {
+  DEFAULT_BOOKMARK_TYPES,
+  loadBookmarkTypes,
   loadThumbnailRules,
+  saveBookmarkTypes,
   saveThumbnailRules,
 } from '../utils/chromeStorage';
 import {
   checkDomainAvailability,
-  checkUrlAvailability,
   runWithConcurrency,
 } from '../utils/urlAvailability';
 import {
@@ -108,6 +113,22 @@ const getBackgroundScanErrorMessage = (error: unknown): string => {
   return message;
 };
 
+const matchesBookmarkFilters = (
+  bookmark: Bookmark,
+  normalizedQuery: string,
+  selectedDomain: string | null,
+): boolean => {
+  const matchesSearch =
+    !normalizedQuery ||
+    bookmark.title.toLocaleLowerCase().includes(normalizedQuery) ||
+    bookmark.url.toLocaleLowerCase().includes(normalizedQuery) ||
+    bookmark.categories.some((category) =>
+      category.toLocaleLowerCase().includes(normalizedQuery),
+    );
+  return matchesSearch &&
+    (!selectedDomain || getBookmarkDomain(bookmark.url) === selectedDomain);
+};
+
 const BookmarkView: React.FC = () => {
   const dispatch = useAppDispatch();
   const {
@@ -132,18 +153,11 @@ const BookmarkView: React.FC = () => {
   const [showAllDomains, setShowAllDomains] = useState(false);
   const [selectedDomain, setSelectedDomain] = useState<string | null>(null);
   const [showUnavailableOnly, setShowUnavailableOnly] = useState(false);
-  const [unavailableBookmarkIds, setUnavailableBookmarkIds] = useState<Set<string>>(
-    () => new Set(),
-  );
+  const [showDetectedOnly, setShowDetectedOnly] = useState(false);
   const [deadUrlScan, setDeadUrlScan] = useState<DeadUrlScanState>(
     createEmptyDeadUrlScanState,
   );
   const [backgroundScanUiError, setBackgroundScanUiError] = useState<string | null>(null);
-  const [unverifiedUrlCount, setUnverifiedUrlCount] = useState(0);
-  const [checkingUrls, setCheckingUrls] = useState(false);
-  const [checkProgress, setCheckProgress] = useState({ completed: 0, total: 0 });
-  const [urlCheckError, setUrlCheckError] = useState<string | null>(null);
-  const checkRunId = useRef(0);
   const [checkingDomains, setCheckingDomains] = useState(false);
   const [domainCheckProgress, setDomainCheckProgress] = useState({ completed: 0, total: 0 });
   const [showDomainCheckResults, setShowDomainCheckResults] = useState(false);
@@ -155,6 +169,14 @@ const BookmarkView: React.FC = () => {
     DEFAULT_THUMBNAIL_RULES.map((rule) => ({ ...rule })),
   );
   const [thumbnailRulesError, setThumbnailRulesError] = useState<string | null>(null);
+  const [bookmarkTypes, setBookmarkTypes] = useState<string[]>(DEFAULT_BOOKMARK_TYPES);
+  const [bookmarkTypesError, setBookmarkTypesError] = useState<string | null>(null);
+  const [showMoveFilteredDialog, setShowMoveFilteredDialog] = useState(false);
+  const [filteredMoveIds, setFilteredMoveIds] = useState<string[]>([]);
+  const [movingFiltered, setMovingFiltered] = useState(false);
+  const [filteredMoveMessage, setFilteredMoveMessage] = useState<string | null>(null);
+  const [filteredMoveSeverity, setFilteredMoveSeverity] = useState<'error' | 'warning'>('error');
+  const returningToScanScope = useRef(false);
   const hasActiveFilter =
     searchQuery.trim().length > 0 ||
     selectedDomain !== null ||
@@ -235,13 +257,33 @@ const BookmarkView: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    loadBookmarkTypes()
+      .then((types) => {
+        if (active) setBookmarkTypes(types);
+      })
+      .catch((loadError: unknown) => {
+        if (active) {
+          setBookmarkTypesError(
+            loadError instanceof Error
+              ? loadError.message
+              : 'No se pudieron cargar los tipos de favoritos.',
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (returningToScanScope.current) {
+      returningToScanScope.current = false;
+      return;
+    }
     setSelectedDomain(null);
     setShowUnavailableOnly(false);
-    setUnverifiedUrlCount(0);
-    setCheckingUrls(false);
-    setCheckProgress({ completed: 0, total: 0 });
-    setUrlCheckError(null);
-    checkRunId.current += 1;
+    setShowDetectedOnly(false);
   }, [currentFolderId]);
 
   const handleRefresh = async () => {
@@ -277,32 +319,60 @@ const BookmarkView: React.FC = () => {
 
   const matchingFolderBookmarks = useMemo(() => {
     const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
-    return folderBookmarks.filter((bookmark) => {
-      const matchesSearch = !normalizedQuery ||
-        bookmark.title.toLocaleLowerCase().includes(normalizedQuery) ||
-        bookmark.url.toLocaleLowerCase().includes(normalizedQuery) ||
-        bookmark.categories.some((category) =>
-          category.toLocaleLowerCase().includes(normalizedQuery),
-        );
-      const matchesDomain =
-        !selectedDomain || getBookmarkDomain(bookmark.url) === selectedDomain;
-      return matchesSearch && matchesDomain;
-    });
+    return folderBookmarks.filter((bookmark) =>
+      matchesBookmarkFilters(bookmark, normalizedQuery, selectedDomain),
+    );
   }, [folderBookmarks, searchQuery, selectedDomain]);
 
-  const detectedUnavailableBookmarkIds = useMemo(
+  const scanScopeBookmarks = useMemo(() => {
+    const normalizedQuery = searchText.trim().toLocaleLowerCase();
+    return folderBookmarks.filter((bookmark) =>
+      matchesBookmarkFilters(bookmark, normalizedQuery, selectedDomain),
+    );
+  }, [folderBookmarks, searchText, selectedDomain]);
+
+  const scannableScopeBookmarks = useMemo(
     () =>
-      new Set([
-        ...unavailableBookmarkIds,
-        ...Object.keys(deadUrlScan.results),
-      ]),
-    [deadUrlScan.results, unavailableBookmarkIds],
+      scanScopeBookmarks.filter((bookmark) => {
+        if (bookmark.isDead) return false;
+        try {
+          const url = new URL(bookmark.url);
+          return url.protocol === 'http:' || url.protocol === 'https:';
+        } catch {
+          return false;
+        }
+      }),
+    [scanScopeBookmarks],
+  );
+  const checkedScanBookmarkIds = useMemo(
+    () =>
+      new Set(
+        deadUrlScan.checkedBookmarkIds ??
+          deadUrlScan.bookmarkIds.slice(0, deadUrlScan.nextIndex),
+      ),
+    [deadUrlScan.bookmarkIds, deadUrlScan.checkedBookmarkIds, deadUrlScan.nextIndex],
+  );
+  const checkedScanScopeCount = scannableScopeBookmarks.filter((bookmark) =>
+    checkedScanBookmarkIds.has(bookmark.id),
+  ).length;
+
+  const detectedUnavailableBookmarkIds = useMemo(
+    () => new Set(Object.keys(deadUrlScan.results)),
+    [deadUrlScan.results],
   );
 
   const unavailableCount = matchingFolderBookmarks.filter(
     (bookmark) =>
       !bookmark.isDead && detectedUnavailableBookmarkIds.has(bookmark.id),
   ).length;
+  const scanScope = deadUrlScan.scope;
+  const isAtScanScope = Boolean(
+    scanScope &&
+      scanScope.folderId === currentFolderId &&
+      scanScope.searchQuery.trim() === searchText.trim() &&
+      scanScope.domain === selectedDomain &&
+      showUnavailableOnly,
+  );
 
   // Filter and sort bookmarks
   const filteredBookmarks = useMemo(() => {
@@ -393,7 +463,7 @@ const BookmarkView: React.FC = () => {
       .map(([domain, counts]) => ({ domain, ...counts }));
   }, [detectedUnavailableBookmarkIds, folderBookmarks]);
 
-  const displayedDomains = showUnavailableOnly
+  const displayedDomains = showDetectedOnly
     ? topDomains.filter(({ detectedCount }) => detectedCount > 0)
     : topDomains;
   const visibleDomains = showAllDomains
@@ -409,90 +479,10 @@ const BookmarkView: React.FC = () => {
     }
   };
 
-  const handleUnavailableFilterClick = async () => {
-    if (showUnavailableOnly) {
-      setShowUnavailableOnly(false);
-      dispatch(setCurrentPage(1));
-      return;
-    }
-
-    const runId = ++checkRunId.current;
-    setCheckingUrls(true);
-    setShowUnavailableOnly(false);
-    setUrlCheckError(null);
-    setUnverifiedUrlCount(0);
-
-    const unavailableIds = new Set(detectedUnavailableBookmarkIds);
-    const origins = new Set<string>();
-    const urlsToCheck: Bookmark[] = [];
-    let unverifiedCount = 0;
-
-    for (const bookmark of matchingFolderBookmarks) {
-      if (bookmark.isDead) continue;
-      try {
-        const url = new URL(bookmark.url);
-        if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-          unverifiedCount += 1;
-          continue;
-        }
-        origins.add(`${url.origin}/*`);
-        urlsToCheck.push(bookmark);
-      } catch {
-        unavailableIds.add(bookmark.id);
-      }
-    }
-
-    setCheckProgress({ completed: 0, total: urlsToCheck.length });
-    setUnavailableBookmarkIds(new Set(unavailableIds));
-    setShowUnavailableOnly(true);
-    dispatch(setCurrentPage(1));
-
-    try {
-      if (typeof chrome === 'undefined' || !chrome.permissions?.request) {
-        throw new Error('Abre el gestor desde la extensión instalada en Chrome.');
-      }
-      const requestedOrigins = Array.from(origins);
-      if (
-        requestedOrigins.length > 0 &&
-        !(await chrome.permissions.request({ origins: requestedOrigins }))
-      ) {
-        throw new Error('No se concedieron permisos para comprobar los dominios de esta carpeta.');
-      }
-      if (runId !== checkRunId.current) return;
-
-      let completed = 0;
-      await runWithConcurrency(urlsToCheck, 4, async (bookmark) => {
-        const availability = await checkUrlAvailability(bookmark.url);
-        if (availability === 'unavailable') unavailableIds.add(bookmark.id);
-        if (availability === 'available') unavailableIds.delete(bookmark.id);
-        if (availability === 'unknown') unverifiedCount += 1;
-        completed += 1;
-        if (runId === checkRunId.current) {
-          setCheckProgress({ completed, total: urlsToCheck.length });
-        }
-      });
-      if (runId !== checkRunId.current) return;
-
-      setUnavailableBookmarkIds(new Set(unavailableIds));
-      setUnverifiedUrlCount(unverifiedCount);
-      setShowUnavailableOnly(true);
-      dispatch(setCurrentPage(1));
-    } catch (checkError) {
-      if (runId === checkRunId.current) {
-        setUrlCheckError(
-          checkError instanceof Error
-            ? checkError.message
-            : 'No se pudieron comprobar las URL de esta carpeta.',
-        );
-      }
-    } finally {
-      if (runId === checkRunId.current) setCheckingUrls(false);
-    }
-  };
-
-  const handleShowFoundUnavailable = () => {
-    setShowUnavailableOnly(true);
-    setUrlCheckError(null);
+  const handleToggleDetectedFilter = () => {
+    const shouldShowDetected = !showUnavailableOnly;
+    setShowUnavailableOnly(shouldShowDetected);
+    setShowDetectedOnly(shouldShowDetected);
     dispatch(setCurrentPage(1));
   };
 
@@ -504,7 +494,7 @@ const BookmarkView: React.FC = () => {
         (stored[DEAD_URL_SCAN_STORAGE_KEY] as DeadUrlScanState | undefined) ??
         deadUrlScan;
       const hasStoredResult = Boolean(currentState.results[bookmarkId]);
-      if (!hasStoredResult && !unavailableBookmarkIds.has(bookmarkId)) return;
+      if (!hasStoredResult) return;
 
       if (hasStoredResult && currentState.status === 'running') {
         let workerUpdatedState = false;
@@ -562,11 +552,6 @@ const BookmarkView: React.FC = () => {
         });
         setDeadUrlScan(updatedState);
       }
-      setUnavailableBookmarkIds((currentIds) => {
-        const nextIds = new Set(currentIds);
-        nextIds.delete(bookmarkId);
-        return nextIds;
-      });
       setBackgroundScanUiError(null);
     } catch (dismissError) {
       const persistenceError =
@@ -594,18 +579,37 @@ const BookmarkView: React.FC = () => {
         }
         return;
       }
+      if (deadUrlScan.status === 'complete') {
+        throw new Error('Reinicia la búsqueda antes de iniciar otro escaneo.');
+      }
+
+      if (searchText !== searchQuery) {
+        dispatch(setSearchQuery(searchText));
+      }
 
       if (!chrome.permissions?.request) {
         throw new Error('Abre el gestor desde la extensión instalada en Chrome.');
       }
+      let workerProtocolVersion: number | undefined;
+      try {
+        const handshake = await chrome.runtime.sendMessage({
+          type: 'dead-url-scan/handshake',
+        }) as { protocolVersion?: number };
+        workerProtocolVersion = handshake?.protocolVersion;
+      } catch {
+        workerProtocolVersion = undefined;
+      }
+      if (workerProtocolVersion !== DEAD_URL_SCAN_PROTOCOL_VERSION) {
+        throw new Error(
+          'El servicio de fondo cargado no es compatible con los filtros del escaneo. Recarga la extensión desde chrome://extensions.',
+        );
+      }
+
       const origins = new Set<string>();
-      for (const bookmark of bookmarks) {
-        if (bookmark.isDead) continue;
+      for (const bookmark of scannableScopeBookmarks) {
         try {
           const url = new URL(bookmark.url);
-          if (url.protocol === 'http:' || url.protocol === 'https:') {
-            origins.add(`${url.origin}/*`);
-          }
+          origins.add(`${url.origin}/*`);
         } catch {
           continue;
         }
@@ -614,25 +618,111 @@ const BookmarkView: React.FC = () => {
         origins.size > 0 &&
         !(await chrome.permissions.request({ origins: Array.from(origins) }))
       ) {
-        throw new Error('No se concedieron permisos para comprobar los dominios guardados.');
+        throw new Error('No se concedieron permisos para comprobar los favoritos filtrados.');
       }
 
-      const response = await chrome.runtime.sendMessage({
-        type: 'dead-url-scan/start',
-      }) as { ok?: boolean; error?: string };
-      if (!response?.ok) {
-        throw new Error(response?.error ?? 'No se pudo iniciar el escaneo.');
+      const previousFilterState = showUnavailableOnly;
+      setShowUnavailableOnly(true);
+      setShowDetectedOnly(true);
+      dispatch(setCurrentPage(1));
+      try {
+        const response = await chrome.runtime.sendMessage({
+          type: 'dead-url-scan/start',
+          bookmarkIds: scannableScopeBookmarks.map((bookmark) => bookmark.id),
+          scope: {
+            folderId: currentFolderId,
+            searchQuery: searchText,
+            domain: selectedDomain,
+          },
+        }) as {
+          ok?: boolean;
+          error?: string;
+          scope?: { folderId?: string; searchQuery?: string; domain?: string | null };
+          total?: number;
+        };
+        if (!response?.ok) {
+          throw new Error(response?.error ?? 'No se pudo iniciar el escaneo.');
+        }
+        const scopeConfirmed =
+          response.scope?.folderId === currentFolderId &&
+          response.scope.searchQuery === searchText &&
+          response.scope.domain === selectedDomain &&
+          Number.isInteger(response.total) &&
+          (response.total ?? -1) >= 0 &&
+          (response.total ?? Number.POSITIVE_INFINITY) <= scannableScopeBookmarks.length;
+        if (!scopeConfirmed) {
+          try {
+            await chrome.runtime.sendMessage({
+              type: 'dead-url-scan/stop',
+            });
+          } catch {
+            await chrome.alarms.clear(DEAD_URL_SCAN_ALARM_NAME);
+          }
+          const confirmationDetails = response.scope
+            ? `ámbito recibido: carpeta=${response.scope.folderId}, texto coincidente=${response.scope.searchQuery === searchText}, dominio coincidente=${response.scope.domain === selectedDomain}, total=${response.total ?? 'sin dato'}`
+            : 'el worker no devolvió el ámbito solicitado';
+          throw new Error(
+            `El proceso de fondo no confirmó los filtros del escaneo (${confirmationDetails}).`,
+          );
+        }
+      } catch (startError) {
+        setShowUnavailableOnly(previousFilterState);
+        setShowDetectedOnly(previousFilterState);
+        throw startError;
       }
     } catch (scanError) {
       setBackgroundScanUiError(getBackgroundScanErrorMessage(scanError));
     }
   };
 
-  const handleCheckDomains = async () => {
-    if (showUnavailableOnly) {
+  const handleResetBackgroundScan = async () => {
+    setBackgroundScanUiError(null);
+    try {
+      if (deadUrlScan.status === 'running') {
+        throw new Error('Detén el escaneo antes de reiniciar la búsqueda.');
+      }
+      await chrome.alarms.clear(DEAD_URL_SCAN_ALARM_NAME);
+      const emptyState = createEmptyDeadUrlScanState();
+      await chrome.storage.local.set({
+        [DEAD_URL_SCAN_STORAGE_KEY]: emptyState,
+      });
+      setDeadUrlScan(emptyState);
       setShowUnavailableOnly(false);
+      setShowDetectedOnly(false);
       dispatch(setCurrentPage(1));
+    } catch (resetError) {
+      setBackgroundScanUiError(getBackgroundScanErrorMessage(resetError));
     }
+  };
+
+  const handleReturnToScanScope = async () => {
+    const scope = deadUrlScan.scope;
+    if (!scope) return;
+    try {
+      if (scope.folderId !== currentFolderId) {
+        returningToScanScope.current = true;
+        await dispatch(navigateToFolder(scope.folderId)).unwrap();
+      }
+      setSearchText(scope.searchQuery);
+      dispatch(setSearchQuery(scope.searchQuery));
+      setSelectedDomain(scope.domain);
+      setShowUnavailableOnly(true);
+      setShowDetectedOnly(true);
+      setBackgroundScanUiError(null);
+      dispatch(setCurrentPage(1));
+    } catch (returnError: unknown) {
+      returningToScanScope.current = false;
+      setBackgroundScanUiError(
+        returnError instanceof Error
+          ? returnError.message
+          : typeof returnError === 'string'
+            ? returnError
+            : 'No se pudo volver al filtro del escaneo.',
+      );
+    }
+  };
+
+  const handleCheckDomains = async () => {
     setCheckingDomains(true);
     setShowDomainCheckResults(false);
     setInactiveDomains([]);
@@ -702,6 +792,49 @@ const BookmarkView: React.FC = () => {
     await saveThumbnailRules(rules);
     setThumbnailRules(rules);
     setThumbnailRulesError(null);
+  };
+
+  const handleOpenMoveFilteredDialog = () => {
+    setFilteredMoveIds(filteredBookmarks.map((bookmark) => bookmark.id));
+    setFilteredMoveMessage(null);
+    setShowMoveFilteredDialog(true);
+  };
+
+  const handleMoveFilteredBookmarks = async () => {
+    setMovingFiltered(true);
+    setFilteredMoveMessage(null);
+    try {
+      const result = await dispatch(moveBookmarksToDeadFolder(filteredMoveIds)).unwrap();
+      setShowMoveFilteredDialog(false);
+      setFilteredMoveIds([]);
+      dispatch(setCurrentPage(1));
+      if (result.failedIds.length > 0 && result.movedBookmarks.length > 0) {
+        setFilteredMoveSeverity('warning');
+        setFilteredMoveMessage(
+          `Se movieron ${result.movedBookmarks.length} favoritos a Caídos; ${result.failedIds.length} no se pudieron mover.`,
+        );
+      } else if (result.failedIds.length > 0) {
+        setFilteredMoveSeverity('error');
+        setFilteredMoveMessage('No se pudieron mover los favoritos seleccionados a Caídos.');
+      }
+    } catch (moveError: unknown) {
+      setFilteredMoveSeverity('error');
+      setFilteredMoveMessage(
+        moveError instanceof Error
+          ? moveError.message
+          : typeof moveError === 'string'
+            ? moveError
+            : 'No se pudieron mover los favoritos filtrados a Caídos.',
+      );
+    } finally {
+      setMovingFiltered(false);
+    }
+  };
+
+  const handleAddBookmarkType = async (type: string) => {
+    const savedTypes = await saveBookmarkTypes([...bookmarkTypes, type]);
+    setBookmarkTypes(savedTypes);
+    setBookmarkTypesError(null);
   };
 
   return (
@@ -836,51 +969,25 @@ const BookmarkView: React.FC = () => {
             </Select>
           </FormControl>
 
-          <Button
-            size="small"
-            variant={showUnavailableOnly ? 'contained' : 'outlined'}
-            startIcon={checkingUrls ? <CircularProgress size={16} /> : <LinkOff />}
-            onClick={() => void handleUnavailableFilterClick()}
-            disabled={
-              checkingUrls ||
-              checkingDomains ||
-              loading ||
-              deadUrlScan.status === 'running'
-            }
-            title="Comprueba los favoritos de la carpeta actual y de todas sus subcarpetas"
-            aria-label={
-              showUnavailableOnly
-                ? 'Quitar filtro de URLs caídas de esta carpeta y sus subcarpetas'
-                : 'Comprobar y filtrar URLs caídas de esta carpeta y sus subcarpetas'
-            }
-            sx={{ textTransform: 'none', whiteSpace: 'nowrap' }}
-          >
-            {checkingUrls
-              ? `Comprobando ${checkProgress.completed}/${checkProgress.total}`
-              : showUnavailableOnly
-                ? `Quitar filtro (${unavailableCount} caídas)`
-                : unavailableCount > 0
-                  ? `Filtrar URLs caídas (${unavailableCount})`
-                  : 'Filtrar URLs caídas'}
-          </Button>
-
-          <Button
-            size="small"
-            variant={showUnavailableOnly ? 'contained' : 'outlined'}
-            startIcon={<Visibility />}
-            onClick={handleShowFoundUnavailable}
-            disabled={
-              checkingUrls ||
-              checkingDomains ||
-              loading ||
-              unavailableCount === 0
-            }
-            title="Muestra las URLs caídas ya detectadas, sin volver a comprobarlas"
-            aria-label={`Mostrar ${unavailableCount} URLs caídas ya detectadas en esta carpeta y sus subcarpetas`}
-            sx={{ textTransform: 'none', whiteSpace: 'nowrap' }}
-          >
-            Ver detectadas ({unavailableCount})
-          </Button>
+          {showUnavailableOnly && filteredBookmarks.length > 0 && (
+            <Button
+              size="small"
+              variant="outlined"
+              color="warning"
+              startIcon={<DriveFileMove />}
+              onClick={handleOpenMoveFilteredDialog}
+              disabled={
+                checkingDomains ||
+                deadUrlScan.status === 'running' ||
+                loading ||
+                movingFiltered
+              }
+              title="Mueve todos los favoritos filtrados a la carpeta Caídos, respetando la búsqueda y el dominio seleccionados"
+              sx={{ textTransform: 'none', whiteSpace: 'nowrap' }}
+            >
+              Mover a Caídos ({filteredBookmarks.length})
+            </Button>
+          )}
 
           <Button
             size="small"
@@ -888,18 +995,70 @@ const BookmarkView: React.FC = () => {
             color={deadUrlScan.status === 'running' ? 'error' : 'primary'}
             startIcon={deadUrlScan.status === 'running' ? <Stop /> : <PlayArrow />}
             onClick={() => void handleToggleBackgroundScan()}
-            disabled={checkingUrls || checkingDomains || loading}
-            title="Escanea favoritos en segundo plano desde los más antiguos. El escaneo no se inicia automáticamente."
+            disabled={
+              checkingDomains ||
+              loading ||
+              (deadUrlScan.status !== 'running' &&
+                (deadUrlScan.status === 'complete' ||
+                  scannableScopeBookmarks.length === 0))
+            }
+            title="Inicia manualmente el escaneo de la carpeta actual y sus subcarpetas, respetando la búsqueda y el dominio"
             sx={{ textTransform: 'none', whiteSpace: 'nowrap' }}
           >
             {deadUrlScan.status === 'running'
               ? `Detener escaneo (${deadUrlScan.nextIndex}/${deadUrlScan.bookmarkIds.length})`
               : deadUrlScan.status === 'complete'
-                ? `Volver a escanear (${Object.keys(deadUrlScan.results).length})`
-                : deadUrlScan.nextIndex > 0
-                  ? `Reanudar escaneo (${deadUrlScan.nextIndex}/${deadUrlScan.bookmarkIds.length})`
-                  : 'Iniciar escaneo en segundo plano'}
+                ? `Escaneo completado (${unavailableCount})`
+                : checkedScanScopeCount > 0
+                  ? `Reanudar escaneo (${checkedScanScopeCount}/${scannableScopeBookmarks.length})`
+                  : `Iniciar escaneo (${scannableScopeBookmarks.length})`}
           </Button>
+
+          {scanScope && !isAtScanScope && (
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<Visibility />}
+              onClick={() => void handleReturnToScanScope()}
+              disabled={loading}
+              title="Regresa a la carpeta y los filtros usados en el escaneo"
+              sx={{ textTransform: 'none', whiteSpace: 'nowrap' }}
+            >
+              Volver a resultados del escaneo
+            </Button>
+          )}
+
+          {(unavailableCount > 0 || showUnavailableOnly) && (
+            <Button
+              size="small"
+              variant={showUnavailableOnly ? 'contained' : 'outlined'}
+              startIcon={<Visibility />}
+              onClick={handleToggleDetectedFilter}
+              disabled={loading}
+              title="Muestra u oculta los favoritos detectados por el escaneo"
+              sx={{ textTransform: 'none', whiteSpace: 'nowrap' }}
+            >
+              {showUnavailableOnly
+                ? `Quitar filtro de caídas (${unavailableCount})`
+                : `Ver detectadas (${unavailableCount})`}
+            </Button>
+          )}
+
+          {(deadUrlScan.status === 'complete' ||
+            deadUrlScan.bookmarkIds.length > 0 ||
+            Object.keys(deadUrlScan.results).length > 0) && (
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<Refresh />}
+              onClick={() => void handleResetBackgroundScan()}
+              disabled={checkingDomains || loading || deadUrlScan.status === 'running'}
+              title="Borra el cursor y los resultados guardados para permitir una nueva búsqueda"
+              sx={{ textTransform: 'none', whiteSpace: 'nowrap' }}
+            >
+              Reiniciar búsqueda
+            </Button>
+          )}
 
           <Button
             size="small"
@@ -907,7 +1066,6 @@ const BookmarkView: React.FC = () => {
             startIcon={checkingDomains ? <CircularProgress size={16} /> : <Language />}
             onClick={() => void handleCheckDomains()}
             disabled={
-              checkingUrls ||
               checkingDomains ||
               loading ||
               deadUrlScan.status === 'running'
@@ -926,12 +1084,6 @@ const BookmarkView: React.FC = () => {
 
         </Box>
       </Paper>
-      {urlCheckError && <Alert severity="error" sx={{ mb: 2 }}>{urlCheckError}</Alert>}
-      {showUnavailableOnly && unverifiedUrlCount > 0 && (
-        <Alert severity="info" sx={{ mb: 2 }}>
-          No se pudo determinar el estado del servidor para {unverifiedUrlCount} favorito(s).
-        </Alert>
-      )}
       {domainCheckError && <Alert severity="error" sx={{ mb: 2 }}>{domainCheckError}</Alert>}
       {(backgroundScanUiError || deadUrlScan.error) && (
         <Alert severity="error" sx={{ mb: 2 }}>
@@ -969,9 +1121,9 @@ const BookmarkView: React.FC = () => {
               <Chip
                 key={domain}
                 label={
-                  showUnavailableOnly
-                    ? `${domain} (${detectedCount} caídas)`
-                    : `${domain} (${count} favoritos · ${detectedCount} caídas detectadas)`
+                  showDetectedOnly
+                    ? `${domain} (${count}-${detectedCount})`
+                    : `${domain} (${count})`
                 }
                 size="small"
                 onClick={() => handleDomainClick(domain)}
@@ -1109,6 +1261,16 @@ const BookmarkView: React.FC = () => {
           {error}
         </Alert>
       )}
+      {bookmarkTypesError && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {bookmarkTypesError}
+        </Alert>
+      )}
+      {filteredMoveMessage && !showMoveFilteredDialog && (
+        <Alert severity={filteredMoveSeverity} sx={{ mb: 2 }}>
+          {filteredMoveMessage}
+        </Alert>
+      )}
 
       {/* Bookmarks grid/list */}
       {!loading && !error && (
@@ -1139,14 +1301,18 @@ const BookmarkView: React.FC = () => {
                 <Box sx={{ textAlign: 'center', py: 4 }}>
                   <Typography variant="h6" color="text.secondary">
                     {showUnavailableOnly
-                      ? 'No se encontraron URLs caídas en esta carpeta'
+                      ? deadUrlScan.status === 'running'
+                        ? 'El escaneo sigue en curso; aún no se detectan URLs caídas'
+                        : 'No se encontraron URLs caídas en este filtro'
                       : hasActiveFilter
                         ? 'No se encontraron favoritos con esos filtros'
                         : 'Esta carpeta está vacía'}
                   </Typography>
                   <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
                     {showUnavailableOnly
-                      ? 'Se revisaron los favoritos de esta carpeta y sus subcarpetas'
+                      ? deadUrlScan.status === 'running'
+                        ? 'Los resultados aparecerán aquí conforme avance la búsqueda.'
+                        : 'El escaneo no encontró favoritos caídos entre los resultados filtrados.'
                       : hasActiveFilter
                         ? 'Prueba otros términos o quita el filtro de dominio'
                         : 'Los marcadores de Chrome aparecerán aquí'}
@@ -1161,6 +1327,8 @@ const BookmarkView: React.FC = () => {
                     thumbnailRules={thumbnailRules}
                     iframeDomains={NO_IFRAME_DOMAINS}
                     folderMenuItems={folderMenuItems}
+                    bookmarkTypes={bookmarkTypes}
+                    onAddBookmarkType={handleAddBookmarkType}
                     bookmarkFolderName={
                       folderNamesById.get(bookmark.folderId) ||
                       bookmark.folderName ||
@@ -1238,6 +1406,59 @@ const BookmarkView: React.FC = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setShowDomainCheckResults(false)}>Cerrar</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog
+        open={showMoveFilteredDialog}
+        onClose={() => {
+          if (!movingFiltered) setShowMoveFilteredDialog(false);
+        }}
+        maxWidth="xs"
+        fullWidth
+        aria-labelledby="move-filtered-bookmarks-title"
+      >
+        <DialogTitle id="move-filtered-bookmarks-title">
+          Mover favoritos a Caídos
+        </DialogTitle>
+        <DialogContent dividers>
+          {filteredMoveMessage && (
+            <Alert severity={filteredMoveSeverity} sx={{ mb: 2 }}>
+              {filteredMoveMessage}
+            </Alert>
+          )}
+          <Typography>
+            Se moverán {filteredMoveIds.length} favoritos a la carpeta Caídos. Se incluyen todas
+            las páginas y se respeta la búsqueda de texto, el dominio y la carpeta actual.
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+            Los favoritos no se eliminarán y podrás moverlos de nuevo a otra carpeta.
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => {
+              setShowMoveFilteredDialog(false);
+              setFilteredMoveIds([]);
+              setFilteredMoveMessage(null);
+            }}
+            disabled={movingFiltered}
+          >
+            Cancelar
+          </Button>
+          <Button
+            color="warning"
+            variant="contained"
+            startIcon={
+              movingFiltered
+                ? <CircularProgress size={16} color="inherit" />
+                : <DriveFileMove />
+            }
+            onClick={() => void handleMoveFilteredBookmarks()}
+            disabled={movingFiltered || filteredMoveIds.length === 0}
+          >
+            {movingFiltered ? 'Moviendo...' : `Mover ${filteredMoveIds.length}`}
+          </Button>
         </DialogActions>
       </Dialog>
 

@@ -1,12 +1,13 @@
 import { getAllBookmarkNodes } from './utils/bookmarkUtils';
 import { checkUrlAvailability, runWithConcurrency } from './utils/urlAvailability';
 import {
+  DEAD_URL_SCAN_ALARM_NAME,
+  DEAD_URL_SCAN_PROTOCOL_VERSION,
   createEmptyDeadUrlScanState,
   DEAD_URL_SCAN_STORAGE_KEY,
 } from './types/deadUrlScan';
-import type { DeadUrlScanState } from './types/deadUrlScan';
+import type { DeadUrlScanScope, DeadUrlScanState } from './types/deadUrlScan';
 
-const SCAN_ALARM_NAME = 'dead-url-scan';
 const BATCH_SIZE = 8;
 const SCAN_CONCURRENCY = 4;
 const NEXT_BATCH_DELAY_MS = 30_000;
@@ -48,10 +49,12 @@ const getDeadFolderContainerIds = (
   return folderIds;
 };
 
-const getBookmarkQueue = async (): Promise<string[]> => {
+const getBookmarkQueue = async (bookmarkIds: string[]): Promise<string[]> => {
   const tree = await chrome.bookmarks.getTree();
   const deadFolderIds = getDeadFolderContainerIds(tree);
+  const requestedIds = new Set(bookmarkIds);
   return getAllBookmarkNodes(tree)
+    .filter((bookmark) => requestedIds.has(bookmark.id))
     .filter((bookmark) => !deadFolderIds.has(bookmark.parentId ?? ''))
     .filter((bookmark) => {
       try {
@@ -72,13 +75,13 @@ const saveScanError = async (error: unknown): Promise<void> => {
     status: 'stopped',
     error: error instanceof Error ? error.message : 'Falló el escaneo en segundo plano.',
   });
-  await chrome.alarms.clear(SCAN_ALARM_NAME);
+  await chrome.alarms.clear(DEAD_URL_SCAN_ALARM_NAME);
 };
 
 const runScanBatch = async (): Promise<void> => {
   const state = await readScanState();
   if (state.status !== 'running') return;
-  await chrome.alarms.create(SCAN_ALARM_NAME, {
+  await chrome.alarms.create(DEAD_URL_SCAN_ALARM_NAME, {
     when: Date.now() + NEXT_BATCH_DELAY_MS,
   });
 
@@ -139,20 +142,23 @@ const runScanBatch = async (): Promise<void> => {
     : nextIndex >= latestState.bookmarkIds.length
       ? 'complete'
       : 'running';
+  const checkedBookmarkIds = new Set(latestState.checkedBookmarkIds ?? []);
+  for (const bookmarkId of batchIds) checkedBookmarkIds.add(bookmarkId);
   await saveScanState({
     ...latestState,
     status,
     nextIndex,
+    checkedBookmarkIds: Array.from(checkedBookmarkIds),
     results,
     error: null,
   });
 
   if (status === 'running') {
-    await chrome.alarms.create(SCAN_ALARM_NAME, {
+    await chrome.alarms.create(DEAD_URL_SCAN_ALARM_NAME, {
       when: Date.now() + NEXT_BATCH_DELAY_MS,
     });
   } else {
-    await chrome.alarms.clear(SCAN_ALARM_NAME);
+    await chrome.alarms.clear(DEAD_URL_SCAN_ALARM_NAME);
   }
 };
 
@@ -168,28 +174,55 @@ const processNextBatch = async (): Promise<void> => {
   return currentBatch;
 };
 
-const startScan = async (): Promise<void> => {
+const startScan = async (
+  bookmarkIds: string[],
+  scope: DeadUrlScanScope,
+): Promise<{ scope: DeadUrlScanScope; total: number }> => {
   let state = await readScanState();
-  if (state.status === 'running') return;
-  if (state.status === 'complete' || state.bookmarkIds.length === 0) {
-    state = {
-      ...state,
-      status: 'stopped',
-      bookmarkIds: await getBookmarkQueue(),
-      nextIndex: 0,
-      dismissedBookmarkIds: [],
-      error: null,
-    };
+  if (state.status === 'running') {
+    stopRequested = true;
+    await chrome.alarms.clear(DEAD_URL_SCAN_ALARM_NAME);
+    if (currentBatch) await currentBatch;
+    state = await readScanState();
+    if (state.status === 'running') {
+      state = { ...state, status: 'stopped' };
+      await saveScanState(state);
+    }
+  }
+  if (state.status === 'complete') {
+    throw new Error('Reinicia la búsqueda antes de iniciar otro escaneo.');
   }
 
+  const checkedBookmarkIds = new Set(
+    state.checkedBookmarkIds ?? state.bookmarkIds.slice(0, state.nextIndex),
+  );
+  const currentQueue = await getBookmarkQueue(bookmarkIds);
+  const alreadyCheckedInScope = currentQueue.filter((bookmarkId) =>
+    checkedBookmarkIds.has(bookmarkId),
+  );
+  const nextBookmarkIds = [
+    ...alreadyCheckedInScope,
+    ...currentQueue.filter((bookmarkId) => !checkedBookmarkIds.has(bookmarkId)),
+  ];
+  const nextIndex = alreadyCheckedInScope.length;
   stopRequested = false;
-  await saveScanState({ ...state, status: 'running', error: null });
-  await processNextBatch();
+  const nextState: DeadUrlScanState = {
+    ...state,
+    status: nextIndex >= nextBookmarkIds.length ? 'complete' : 'running',
+    bookmarkIds: nextBookmarkIds,
+    nextIndex,
+    checkedBookmarkIds: Array.from(checkedBookmarkIds),
+    scope,
+    error: null,
+  };
+  await saveScanState(nextState);
+  if (nextState.status === 'running') await processNextBatch();
+  return { scope, total: nextState.bookmarkIds.length };
 };
 
 const stopScan = async (): Promise<void> => {
   stopRequested = true;
-  await chrome.alarms.clear(SCAN_ALARM_NAME);
+  await chrome.alarms.clear(DEAD_URL_SCAN_ALARM_NAME);
   if (currentBatch) {
     await currentBatch;
     return;
@@ -202,7 +235,7 @@ const stopScan = async (): Promise<void> => {
 
 const pauseScanAtBrowserStartup = async (): Promise<void> => {
   stopRequested = true;
-  await chrome.alarms.clear(SCAN_ALARM_NAME);
+  await chrome.alarms.clear(DEAD_URL_SCAN_ALARM_NAME);
   const state = await readScanState();
   if (state.status === 'running') {
     await saveScanState({ ...state, status: 'stopped' });
@@ -226,7 +259,12 @@ const dismissBookmark = async (bookmarkId: string): Promise<void> => {
 chrome.runtime.onInstalled.addListener((details) => {
   void readScanState()
     .then(async (state) => {
-      if (!state.bookmarkIds.length && !Object.keys(state.results).length) {
+      if (
+        !state.bookmarkIds.length &&
+        !(state.checkedBookmarkIds?.length) &&
+        !state.scope &&
+        !Object.keys(state.results).length
+      ) {
         await saveScanState(createEmptyDeadUrlScanState());
       }
     })
@@ -248,13 +286,22 @@ chrome.action.onClicked.addListener(() => {
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === SCAN_ALARM_NAME) {
+  if (alarm.name === DEAD_URL_SCAN_ALARM_NAME) {
     void processNextBatch();
   }
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  const command = message as { type?: string; bookmarkId?: string };
+  const command = message as {
+    type?: string;
+    bookmarkId?: string;
+    bookmarkIds?: unknown;
+    scope?: unknown;
+  };
+  if (command.type === 'dead-url-scan/handshake') {
+    sendResponse({ ok: true, protocolVersion: DEAD_URL_SCAN_PROTOCOL_VERSION });
+    return false;
+  }
   if (command.type === 'dead-url-scan/dismiss') {
     if (!command.bookmarkId) {
       sendResponse({ ok: false, error: 'Falta el identificador del favorito.' });
@@ -270,13 +317,54 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       );
     return true;
   }
-  if (command.type !== 'dead-url-scan/start' && command.type !== 'dead-url-scan/stop') {
+  let operation: Promise<void | { scope: DeadUrlScanScope; total: number }>;
+  if (command.type === 'dead-url-scan/start') {
+    if (
+      !Array.isArray(command.bookmarkIds) ||
+      !command.bookmarkIds.every((bookmarkId) => typeof bookmarkId === 'string')
+    ) {
+      sendResponse({ ok: false, error: 'La lista de favoritos para escanear no es válida.' });
+      return false;
+    }
+    if (
+      typeof command.scope !== 'object' ||
+      command.scope === null ||
+      !('folderId' in command.scope) ||
+      typeof command.scope.folderId !== 'string' ||
+      !('searchQuery' in command.scope) ||
+      typeof command.scope.searchQuery !== 'string' ||
+      !('domain' in command.scope) ||
+      (typeof command.scope.domain !== 'string' && command.scope.domain !== null)
+    ) {
+      sendResponse({ ok: false, error: 'El filtro del escaneo no es válido.' });
+      return false;
+    }
+    operation = startScan(command.bookmarkIds, {
+      folderId: command.scope.folderId,
+      searchQuery: command.scope.searchQuery,
+      domain: command.scope.domain,
+    });
+  } else if (command.type === 'dead-url-scan/stop') {
+    operation = stopScan();
+  } else {
     return false;
   }
 
-  const operation = command.type === 'dead-url-scan/start' ? startScan : stopScan;
-  void operation()
-    .then(() => sendResponse({ ok: true }))
+  void operation
+    .then((result) => {
+      if (command.type === 'dead-url-scan/start') {
+        if (!result || !('scope' in result)) {
+          throw new Error('El proceso de fondo no devolvió la confirmación del escaneo.');
+        }
+        sendResponse({
+          ok: true,
+          scope: result.scope,
+          total: result.total,
+        });
+        return;
+      }
+      sendResponse({ ok: true });
+    })
     .catch((error: unknown) => {
       const message = error instanceof Error ? error.message : 'No se pudo actualizar el escaneo.';
       void saveScanError(error).finally(() => sendResponse({ ok: false, error: message }));

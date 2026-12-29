@@ -61,6 +61,8 @@ const mergeStoredMetadata = (
       bookmark.isViewed = stored.isViewed ?? bookmark.isViewed;
       bookmark.categories = stored.categories ?? bookmark.categories;
       bookmark.favoriteType = stored.favoriteType ?? bookmark.favoriteType;
+      bookmark.contentType = stored.contentType ?? bookmark.contentType;
+      bookmark.rating = stored.rating ?? bookmark.rating;
     }
     bookmark.isDead = deadFolderIds.has(bookmark.folderId);
   }
@@ -95,6 +97,8 @@ const upsertStoredBookmark = (
     isViewed: bookmark.isViewed,
     categories: bookmark.categories,
     favoriteType: bookmark.favoriteType,
+    contentType: bookmark.contentType,
+    rating: bookmark.rating,
   };
   const index = storedBookmarks.findIndex((item) => item.id === bookmark.id);
   if (index < 0) return [...storedBookmarks, metadata];
@@ -209,9 +213,15 @@ export const fetchCategories = createAsyncThunk(
 
 export const updateBookmark = createAsyncThunk(
   "bookmarks/updateBookmark",
-  async (bookmark: Bookmark, { rejectWithValue }) => {
+  async (bookmark: Bookmark, { getState, rejectWithValue }) => {
     try {
-      await chrome.bookmarks.update(bookmark.id, { title: bookmark.title });
+      const state = getState() as { bookmarks: BookmarkState };
+      const currentBookmark = state.bookmarks.bookmarks.find(
+        (item) => item.id === bookmark.id,
+      );
+      if (!currentBookmark || currentBookmark.title !== bookmark.title) {
+        await chrome.bookmarks.update(bookmark.id, { title: bookmark.title });
+      }
       const storedBookmarks = await loadBookmarks();
       await saveBookmarks(upsertStoredBookmark(storedBookmarks, bookmark));
       return bookmark;
@@ -336,6 +346,89 @@ export const moveToDeadFolder = createAsyncThunk(
   },
 );
 
+export const moveBookmarksToDeadFolder = createAsyncThunk(
+  "bookmarks/moveBookmarksToDeadFolder",
+  async (bookmarkIds: string[], { getState, rejectWithValue }) => {
+    try {
+      const state = getState() as { bookmarks: BookmarkState };
+      const bookmarksById = new Map(
+        state.bookmarks.bookmarks.map((bookmark) => [bookmark.id, bookmark]),
+      );
+      const uniqueIds = [...new Set(bookmarkIds)];
+      const missingIds = uniqueIds.filter((bookmarkId) => !bookmarksById.has(bookmarkId));
+      const tree = await chrome.bookmarks.getTree();
+      const otherBookmarks = tree[0]?.children?.find(
+        (node) =>
+          node.id === "2" ||
+          ["other bookmarks", "otros favoritos", "otros marcadores"].includes(
+            (node.title || "").toLocaleLowerCase(),
+          ),
+      );
+      if (!otherBookmarks) {
+        return rejectWithValue("No se encontró la carpeta Otros favoritos");
+      }
+
+      let deadFolder = otherBookmarks.children?.find(
+        (node) => node.title === "Caídos" && !node.url,
+      );
+      if (!deadFolder) {
+        deadFolder = await chrome.bookmarks.create({
+          parentId: otherBookmarks.id,
+          title: "Caídos",
+        });
+      }
+
+      const movementResults: { bookmarkId: string; moved: boolean }[] = [];
+      const movableIds = uniqueIds.filter((bookmarkId) => bookmarksById.has(bookmarkId));
+      for (let index = 0; index < movableIds.length; index += 10) {
+        const batch = movableIds.slice(index, index + 10);
+        const batchResults = await Promise.all(
+          batch.map(async (bookmarkId) => {
+            try {
+              await chrome.bookmarks.move(bookmarkId, { parentId: deadFolder.id });
+              return { bookmarkId, moved: true };
+            } catch {
+              return { bookmarkId, moved: false };
+            }
+          }),
+        );
+        movementResults.push(...batchResults);
+      }
+
+      const movedBookmarks: Bookmark[] = [];
+      for (const result of movementResults) {
+        if (!result.moved) continue;
+        const bookmark = bookmarksById.get(result.bookmarkId);
+        if (!bookmark) continue;
+        movedBookmarks.push({
+          ...bookmark,
+          isDead: true,
+          folderId: deadFolder.id,
+          folderName: "Caídos",
+        });
+      }
+      const failedIds = [
+        ...missingIds,
+        ...movementResults
+          .filter((result) => !result.moved)
+          .map((result) => result.bookmarkId),
+      ];
+      const folders = getAllFolders(await chrome.bookmarks.getTree());
+      const storedBookmarks = await loadBookmarks();
+      let updatedStoredBookmarks = storedBookmarks;
+      for (const bookmark of movedBookmarks) {
+        updatedStoredBookmarks = upsertStoredBookmark(updatedStoredBookmarks, bookmark);
+      }
+      await saveBookmarks(updatedStoredBookmarks);
+      return { movedBookmarks, failedIds, folders };
+    } catch (error) {
+      return rejectWithValue(
+        error instanceof Error ? error.message : "Unknown error",
+      );
+    }
+  },
+);
+
 export const moveBookmark = createAsyncThunk(
   "bookmarks/moveBookmark",
   async (
@@ -431,6 +524,12 @@ const bookmarkSlice = createSlice({
           (b) => b.id !== action.payload.bookmarkId,
         );
         state.folders = action.payload.folders;
+      })
+      .addCase(moveBookmarksToDeadFolder.fulfilled, (state, action) => {
+        state.folders = action.payload.folders;
+        for (const bookmark of action.payload.movedBookmarks) {
+          replaceBookmarkInState(state, bookmark);
+        }
       })
       .addCase(moveToDeadFolder.fulfilled, (state, action) => {
         state.folders = action.payload.folders;

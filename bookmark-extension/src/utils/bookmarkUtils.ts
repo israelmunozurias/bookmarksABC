@@ -73,6 +73,8 @@ const toBookmark = (
   categories: [],
   favoriteType: detectFavoriteType(node.url || ""),
   isDead: false,
+  contentType: "Sin tipo",
+  rating: 0,
 });
 
 const pushInReverse = <T>(stack: T[], items: readonly T[] | undefined): void => {

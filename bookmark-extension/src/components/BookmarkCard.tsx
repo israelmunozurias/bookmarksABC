@@ -10,6 +10,10 @@ import {
   Button,
   useTheme,
   alpha,
+  FormControl,
+  Select,
+  MenuItem,
+  SelectChangeEvent,
   TextField,
   Dialog,
   DialogTitle,
@@ -22,12 +26,13 @@ import {
 import {
   Visibility,
   Edit,
-  DriveFileMove,
   Delete,
   ErrorOutline,
   FolderOpen,
   Add as AddIcon,
   Close,
+  Star,
+  StarBorder,
 } from '@mui/icons-material';
 import { Bookmark } from '../types/bookmark';
 import {
@@ -58,6 +63,8 @@ interface BookmarkCardProps {
   iframeDomains: string[];
   folderMenuItems: { id: string; title: string; level: number }[];
   bookmarkFolderName: string;
+  bookmarkTypes: string[];
+  onAddBookmarkType: (type: string) => Promise<void>;
   onDismissDetected?: () => void;
 }
 
@@ -94,6 +101,7 @@ const formatVideoDuration = (duration: number): string => {
 
 const URL_DISPLAY_LIMIT = 60;
 const TITLE_DISPLAY_LIMIT = 40;
+const ADD_BOOKMARK_TYPE_OPTION = '__add_bookmark_type__';
 
 const BookmarkCard: React.FC<BookmarkCardProps> = ({
   bookmark,
@@ -101,6 +109,8 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({
   iframeDomains,
   folderMenuItems,
   bookmarkFolderName,
+  bookmarkTypes,
+  onAddBookmarkType,
   onDismissDetected,
 }) => {
   const theme = useTheme();
@@ -111,6 +121,9 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({
   const [showCategoryDialog, setShowCategoryDialog] = useState(false);
   const [showMoveDialog, setShowMoveDialog] = useState(false);
   const [showEditDialog, setShowEditDialog] = useState(false);
+  const [showTypeDialog, setShowTypeDialog] = useState(false);
+  const [newBookmarkType, setNewBookmarkType] = useState('');
+  const [bookmarkTypeError, setBookmarkTypeError] = useState<string | null>(null);
   const [titleExpanded, setTitleExpanded] = useState(false);
   const [urlExpanded, setUrlExpanded] = useState(false);
   const [editTitle, setEditTitle] = useState(bookmark.title);
@@ -426,6 +439,52 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({
     setShowEditDialog(false);
   };
 
+  const handleContentTypeChange = (event: SelectChangeEvent<string>) => {
+    const contentType = event.target.value;
+    if (contentType === ADD_BOOKMARK_TYPE_OPTION) {
+      setBookmarkTypeError(null);
+      setShowTypeDialog(true);
+      return;
+    }
+    dispatch(updateBookmark({ ...bookmark, contentType }));
+  };
+
+  const handleAddBookmarkType = async () => {
+    const contentType = newBookmarkType.trim();
+    if (!contentType) {
+      setBookmarkTypeError('Escribe un tipo antes de guardarlo.');
+      return;
+    }
+    if (
+      bookmarkTypes.some(
+        (type) => type.toLocaleLowerCase() === contentType.toLocaleLowerCase(),
+      )
+    ) {
+      setBookmarkTypeError('Ese tipo ya existe.');
+      return;
+    }
+
+    try {
+      await onAddBookmarkType(contentType);
+      dispatch(updateBookmark({ ...bookmark, contentType }));
+      setNewBookmarkType('');
+      setShowTypeDialog(false);
+    } catch (error) {
+      setBookmarkTypeError(
+        error instanceof Error ? error.message : 'No se pudo guardar el tipo.',
+      );
+    }
+  };
+
+  const handleRatingChange = (rating: number) => {
+    dispatch(
+      updateBookmark({
+        ...bookmark,
+        rating: bookmark.rating === rating ? 0 : rating,
+      }),
+    );
+  };
+
   const sortedCategories = getSortedCategories(categories, bookmark.categories);
   const availableCategories = sortedCategories.filter(
     (cat) => !bookmark.categories.includes(cat.name)
@@ -435,11 +494,9 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({
     const date = new Date(dateString);
     if (isNaN(date.getTime())) return 'Fecha desconocida';
     return date.toLocaleDateString('es-ES', {
+      day: '2-digit',
+      month: '2-digit',
       year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
     });
   };
 
@@ -460,59 +517,178 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({
           },
         }}
       >
-        {/* Eye icon - solo mostrar si YA fue visto */}
-        {bookmark.isViewed && (
-          <Tooltip title="Ya abierto">
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 0.5,
+            minWidth: 0,
+            overflow: 'hidden',
+            px: 1,
+            pt: 1.25,
+            pb: 0.5,
+          }}
+        >
+          <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 32, flex: '1 1 76px', overflow: 'hidden' }}>
+            <Tooltip title={`Cambiar carpeta: ${bookmarkFolderName}`}>
+              <Button
+                size="small"
+                startIcon={
+                  <Box sx={{ position: 'relative', display: 'flex', width: 18, height: 18 }}>
+                    <FolderOpen sx={{ fontSize: 18 }} />
+                    {bookmark.isViewed && (
+                      <Visibility
+                        sx={{
+                          position: 'absolute',
+                          right: -5,
+                          bottom: -3,
+                          fontSize: 10,
+                          color: '#4caf50',
+                          backgroundColor: 'background.paper',
+                          borderRadius: '50%',
+                        }}
+                      />
+                    )}
+                  </Box>
+                }
+                onClick={() => setShowMoveDialog(true)}
+                aria-label={`Cambiar la carpeta de ${bookmark.title}. Carpeta actual: ${bookmarkFolderName}`}
+                sx={{
+                  justifyContent: 'flex-start',
+                  minWidth: 0,
+                  maxWidth: '100%',
+                  px: 0.5,
+                  textTransform: 'none',
+                  fontSize: '0.8rem',
+                  '& .MuiButton-startIcon': { mr: 0.5, flexShrink: 0 },
+                }}
+              >
+                <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {bookmarkFolderName}
+                </Box>
+              </Button>
+            </Tooltip>
+          </Box>
+
+          <Tooltip title="Cambiar tipo">
+            <FormControl
+              variant="standard"
+              size="small"
+              sx={{ flex: '0 1 92px', minWidth: 44, maxWidth: 108 }}
+            >
+              <Select
+                value={bookmark.contentType || 'Sin tipo'}
+                onChange={handleContentTypeChange}
+                inputProps={{ 'aria-label': `Tipo de ${bookmark.title}` }}
+                renderValue={(value) => (
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
+                    <Typography
+                      component="span"
+                      sx={{ fontSize: '0.8rem', lineHeight: 1, fontWeight: 700 }}
+                    >
+                      T
+                    </Typography>
+                    <Box
+                      component="span"
+                      sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                    >
+                      {value}
+                    </Box>
+                  </Box>
+                )}
+                sx={{
+                  maxWidth: '100%',
+                  borderRadius: 1,
+                  fontSize: '0.75rem',
+                  textTransform: 'none',
+                  '&:hover': { backgroundColor: alpha(theme.palette.primary.main, 0.04) },
+                  '&:before, &:after': { display: 'none' },
+                  '& .MuiSelect-icon': { width: 18, right: 0 },
+                  '& .MuiSelect-select': {
+                    display: 'flex',
+                    alignItems: 'center',
+                    minWidth: 0,
+                    py: 0.5,
+                    pl: 0.5,
+                    pr: '18px !important',
+                  },
+                }}
+              >
+                {bookmarkTypes.map((type) => (
+                  <MenuItem key={type} value={type}>{type}</MenuItem>
+                ))}
+                <MenuItem value={ADD_BOOKMARK_TYPE_OPTION}>
+                  <AddIcon fontSize="small" sx={{ mr: 1 }} />
+                  Agregar tipo...
+                </MenuItem>
+              </Select>
+            </FormControl>
+          </Tooltip>
+
+          <Box
+            role="radiogroup"
+            aria-label={`Calificación de ${bookmark.title}, ${bookmark.rating} de 4 estrellas`}
+            sx={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}
+          >
+            {[1, 2, 3, 4].map((rating) => (
+              <Tooltip key={rating} title={`${rating} de 4 estrellas`}>
+                <IconButton
+                  size="small"
+                  aria-label={`Calificar ${rating} de 4 estrellas`}
+                  aria-pressed={bookmark.rating === rating}
+                  onClick={() => handleRatingChange(rating)}
+                  sx={{ width: 19, height: 26, p: 0 }}
+                >
+                  {bookmark.rating >= rating ? (
+                    <Star sx={{ fontSize: 17, color: '#f5b400' }} />
+                  ) : (
+                    <StarBorder sx={{ fontSize: 17, color: 'text.disabled' }} />
+                  )}
+                </IconButton>
+              </Tooltip>
+            ))}
+          </Box>
+
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            noWrap
+            title={formatDate(bookmark.dateAdded)}
+            sx={{ flexShrink: 0, fontSize: '0.72rem' }}
+          >
+            {formatDate(bookmark.dateAdded)}
+          </Typography>
+
+          <Tooltip title={bookmark.url}>
             <Box
               sx={{
-                position: 'absolute',
-                top: 8,
-                left: 8,
-                zIndex: 1,
+                width: 24,
+                height: 24,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
               }}
             >
-              <Visibility
-                sx={{
-                  fontSize: 20,
-                  color: '#4caf50',
-                }}
-              />
+              {bookmark.faviconUrl ? (
+                <img
+                  src={bookmark.faviconUrl}
+                  alt="favicon"
+                  width={18}
+                  height={18}
+                  style={{ borderRadius: 2 }}
+                  onError={(event) => {
+                    (event.target as HTMLImageElement).style.display = 'none';
+                  }}
+                />
+              ) : (
+                <FolderOpen sx={{ fontSize: 16, color: theme.palette.text.disabled }} />
+              )}
             </Box>
           </Tooltip>
-        )}
+        </Box>
 
-        {/* Favicon - top right */}
-        <Tooltip title={bookmark.url}>
-          <Box
-            sx={{
-              position: 'absolute',
-              top: 8,
-              right: 8,
-              width: 24,
-              height: 24,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            {bookmark.faviconUrl ? (
-              <img
-                src={bookmark.faviconUrl}
-                alt="favicon"
-                width={16}
-                height={16}
-                style={{ borderRadius: 2 }}
-                onError={(e) => {
-                  (e.target as HTMLImageElement).style.display = 'none';
-                }}
-              />
-            ) : (
-              <FolderOpen sx={{ fontSize: 16, color: theme.palette.text.disabled }} />
-            )}
-          </Box>
-        </Tooltip>
-
-        <CardContent sx={{ pt: 4, px: 2, pb: 2 }}>
+        <CardContent sx={{ pt: 1, px: 2, pb: 2 }}>
           {/* Title */}
           <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.5, mb: 1 }}>
             <Typography
@@ -791,14 +967,8 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({
               />
             </Box>
           )}
-          {/* Fila: Fecha + Tipo + Categorías + Agregar */}
+          {/* Fila: Tipo + Categorías + Agregar */}
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, alignItems: 'center', mb: 1 }}>
-            <Typography variant="caption" color="text.secondary">
-              📅 {formatDate(bookmark.dateAdded)}
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              📁 {bookmarkFolderName}
-            </Typography>
             <Chip
               label={bookmark.favoriteType === 'auto' ? '⚡ Auto' : '✋ Manual'}
               size="small"
@@ -867,15 +1037,6 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({
               variant="outlined"
             >
               Editar
-            </Button>
-            <Button
-              size="small"
-              startIcon={<DriveFileMove />}
-              onClick={() => setShowMoveDialog(true)}
-              sx={{ fontSize: '0.7rem', px: 1, py: 0.5 }}
-              variant="outlined"
-            >
-              Mover
             </Button>
             <Button
               size="small"
@@ -958,6 +1119,50 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({
         </DialogContent>
       </Dialog>
 
+      <Dialog
+        open={showTypeDialog}
+        onClose={() => setShowTypeDialog(false)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle>Agregar tipo</DialogTitle>
+        <DialogContent>
+          <TextField
+            autoFocus
+            fullWidth
+            margin="dense"
+            label="Nombre del tipo"
+            value={newBookmarkType}
+            onChange={(event) => {
+              setNewBookmarkType(event.target.value);
+              setBookmarkTypeError(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                void handleAddBookmarkType();
+              }
+            }}
+            error={Boolean(bookmarkTypeError)}
+            helperText={bookmarkTypeError}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => {
+              setShowTypeDialog(false);
+              setNewBookmarkType('');
+              setBookmarkTypeError(null);
+            }}
+          >
+            Cancelar
+          </Button>
+          <Button variant="contained" onClick={() => void handleAddBookmarkType()}>
+            Guardar
+          </Button>
+        </DialogActions>
+      </Dialog>
+
       {/* Move Dialog */}
       <Dialog
         open={showMoveDialog}
@@ -978,6 +1183,7 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({
             {showMoveDialog && folderMenuItems.map((folder) => (
               <ListItemButton
                 key={folder.id}
+                disabled={folder.id === bookmark.folderId}
                 onClick={() => {
                   dispatch(moveBookmark({ bookmarkId: bookmark.id, folderId: folder.id }));
                   setShowMoveDialog(false);
@@ -985,7 +1191,13 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({
                 sx={{ borderRadius: 1, pl: 2 + folder.level * 2 }}
               >
                 <FolderOpen sx={{ mr: 1.5, fontSize: 18, color: theme.palette.primary.main }} />
-                <ListItemText primary={folder.title} />
+                <ListItemText
+                  primary={
+                    folder.id === bookmark.folderId
+                      ? `${folder.title} (actual)`
+                      : folder.title
+                  }
+                />
               </ListItemButton>
             ))}
           </List>

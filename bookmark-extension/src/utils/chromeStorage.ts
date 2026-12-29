@@ -8,9 +8,18 @@ import type { ThumbnailRule } from './media/thumbnailRuleUtils';
 
 const STORAGE_KEY_BOOKMARKS = 'bookmarks_data';
 const STORAGE_KEY_CATEGORIES = 'categories_data';
+const STORAGE_KEY_BOOKMARK_TYPES = 'bookmark_types';
 const STORAGE_KEY_THUMBNAIL_RULES = 'thumbnail_rules';
 const STORAGE_KEY_THUMBNAIL_RULES_VERSION = 'thumbnail_rules_version';
 const THUMBNAIL_RULES_VERSION = 8;
+
+export const DEFAULT_BOOKMARK_TYPES = [
+  'Sin tipo',
+  'Video',
+  'Art',
+  'Pagina',
+  'Busqueda',
+];
 
 export const saveBookmarks = async (bookmarks: BookmarkMetadata[]): Promise<void> => {
   await chrome.storage.local.set({ [STORAGE_KEY_BOOKMARKS]: bookmarks });
@@ -51,6 +60,15 @@ export const loadBookmarks = async (): Promise<BookmarkMetadata[]> => {
     if (item.favoriteType === 'manual' || item.favoriteType === 'auto') {
       metadata.favoriteType = item.favoriteType;
     }
+    if (typeof item.contentType === 'string') metadata.contentType = item.contentType;
+    if (
+      typeof item.rating === 'number' &&
+      Number.isInteger(item.rating) &&
+      item.rating >= 0 &&
+      item.rating <= 4
+    ) {
+      metadata.rating = item.rating;
+    }
     bookmarks.push(metadata);
   }
 
@@ -58,6 +76,41 @@ export const loadBookmarks = async (): Promise<BookmarkMetadata[]> => {
     await saveBookmarks(bookmarks);
   }
   return bookmarks;
+};
+
+export const loadBookmarkTypes = async (): Promise<string[]> => {
+  const result = await chrome.storage.local.get(STORAGE_KEY_BOOKMARK_TYPES);
+  const stored: unknown = result[STORAGE_KEY_BOOKMARK_TYPES];
+  const customTypes = Array.isArray(stored)
+    ? stored.filter((type): type is string => typeof type === 'string')
+    : [];
+  return [
+    ...DEFAULT_BOOKMARK_TYPES,
+    ...customTypes
+      .map((type) => type.trim())
+      .filter(
+        (type) =>
+          type.length > 0 &&
+          !DEFAULT_BOOKMARK_TYPES.some(
+            (defaultType) => defaultType.toLocaleLowerCase() === type.toLocaleLowerCase(),
+          ),
+      ),
+  ].filter((type, index, types) =>
+    types.findIndex((candidate) => candidate.toLocaleLowerCase() === type.toLocaleLowerCase()) === index,
+  );
+};
+
+export const saveBookmarkTypes = async (types: string[]): Promise<string[]> => {
+  const normalizedTypes = [
+    ...DEFAULT_BOOKMARK_TYPES,
+    ...types.map((type) => type.trim()).filter(Boolean),
+  ].filter((type, index, allTypes) =>
+    allTypes.findIndex((candidate) => candidate.toLocaleLowerCase() === type.toLocaleLowerCase()) === index,
+  );
+  await chrome.storage.local.set({
+    [STORAGE_KEY_BOOKMARK_TYPES]: normalizedTypes,
+  });
+  return normalizedTypes;
 };
 
 export const saveCategories = async (categories: Category[]): Promise<void> => {
