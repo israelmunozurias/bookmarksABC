@@ -11,7 +11,10 @@ interface Props {
   title: string;
   faviconUrl: string;
   rules: ThumbnailRule[];
-  onOpen: () => void;
+  onOpen?: () => void;
+  onDetails?: () => void;
+  actionLabel?: string;
+  imageOnly?: boolean;
 }
 
 const formatVideoDuration = (duration: number): string => {
@@ -82,21 +85,27 @@ function Player({ source, title, direct }: { source: string; title: string; dire
   );
 }
 
-function BookmarkMedia({ url, title, faviconUrl, rules, onOpen }: Props) {
+function BookmarkMedia({ url, title, faviconUrl, rules, onOpen, onDetails, imageOnly, actionLabel }: Props) {
   const data = useMemo(() => getThumbnailData(url, rules), [url, rules]);
   const [failedImage, setFailedImage] = useState<string | null>(null);
-  if (data.type === 'embed' && data.embedUrl) {
+  if (data.type === 'embed' && data.embedUrl && !imageOnly) {
     return <Player key={data.embedUrl} source={data.embedUrl} title={title} direct={!data.iframeAllowed} />;
   }
   if (data.type === 'image' && data.imageUrl && failedImage !== data.imageUrl) {
-    return (
+    const image = <img loading="lazy" src={data.imageUrl} alt={title} onError={() => setFailedImage(data.imageUrl)} />;
+    return onDetails ? (
+      <button className="media-frame rule-image" onClick={onDetails} aria-label={actionLabel ?? `Ver detalle de ${title}`}>
+        {image}
+      </button>
+    ) : (
       <a className="media-frame rule-image" href={url} target="_blank" rel="noopener noreferrer" onClick={onOpen}>
-        <img loading="lazy" src={data.imageUrl} alt={title} onError={() => setFailedImage(data.imageUrl)} />
+        {image}
       </a>
     );
   }
-  if (data.type === 'none') return null;
-  return <WebsitePreview key={url} url={url} title={title} faviconUrl={faviconUrl} onOpen={onOpen} />;
+  if (data.type === 'none' && !imageOnly) return null;
+  return <WebsitePreview key={url} url={url} title={title} faviconUrl={faviconUrl}
+    onOpen={onOpen} onDetails={onDetails} actionLabel={actionLabel} />;
 }
 
 export default memo(BookmarkMedia);

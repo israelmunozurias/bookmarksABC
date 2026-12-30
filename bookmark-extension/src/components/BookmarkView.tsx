@@ -1,12 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Breadcrumbs, Button, CircularProgress, Snackbar } from '@mui/material';
 import ChevronRightRounded from '@mui/icons-material/ChevronRightRounded';
 import BookmarksOutlined from '@mui/icons-material/BookmarksOutlined';
 import BookmarkCard from './BookmarkCard';
 import FolderCard from './FolderCard';
 import BookmarkPagination from './BookmarkPagination';
-import LibrarySidebar from './LibrarySidebar';
-import { DomainFilters, LibraryToolbar, ViewControls } from './LibraryToolbar';
+import LibrarySidebar, { type LibrarySection } from './LibrarySidebar';
+import { BookmarkFilters, DomainFilters, LibraryToolbar, ViewControls } from './LibraryToolbar';
 import { MoveFilteredDialog } from './MoveFilteredDialog';
 import { ScanPanel } from './ScanPanel';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
@@ -15,12 +15,16 @@ import {
   setSearchQuery, setCurrentPage, setPageSize,
 } from '../store/bookmarkSlice';
 import { useBookmarkPreferences } from '../hooks/useBookmarkPreferences';
+import { useArtistCatalog, useLinkSearchPosts } from '../hooks/useArtistCatalog';
 import { useLibrary } from '../hooks/useLibrary';
 import { useScan } from '../hooks/useScan';
-import { filterBookmarks, getScanCandidates } from '../utils/library';
-import type { ViewMode, SortOption } from '../types/bookmark';
+import { filterBookmarks, filterByArtists, getScanCandidates } from '../utils/library';
+import { defaultLibraryFilters, sameLibraryFilters, type Bookmark, type ViewMode, type SortOption } from '../types/bookmark';
 
 const ThumbnailRulesView = lazy(() => import('./ThumbnailRulesView'));
+const ArtistsView = lazy(() => import('./artists/ArtistsView'));
+const ArtistDetail = lazy(() => import('./artists/ArtistDetail'));
+const ArtistPicker = lazy(() => import('./artists/ArtistPicker'));
 
 export default function BookmarkView() {
   const dispatch = useAppDispatch();
@@ -37,20 +41,36 @@ export default function BookmarkView() {
   const [refreshing, setRefreshing] = useState(false);
   const [notice, setNotice] = useState('');
   const [selectedDomain, setSelectedDomain] = useState<string | null>(null);
-  const [showUnavailableOnly, setShowUnavailableOnly] = useState(false);
+  const [filters, setFilters] = useState(defaultLibraryFilters);
+  const [assignTo, setAssignTo] = useState<Bookmark | null>(null);
+  const [section, setSection] = useState<LibrarySection>('library');
+  const [artistSearch, setArtistSearch] = useState('');
+  const showUnavailableOnly = section === 'detected';
+  const artists = section === 'art' || section === 'artH';
   const [checkingDomains, setCheckingDomains] = useState(false);
   const [domainError, setDomainError] = useState<string | null>(null);
-  const [rules, setRules] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [moveIds, setMoveIds] = useState<string[] | null>(null);
 
+  const directory = useArtistCatalog();
+  const { owners, official } = directory.index;
+  const { profiles, profileGroups } = directory.source;
   const library = useLibrary({
     bookmarks, folders, currentFolderId, searchQuery, selectedDomain, showUnavailableOnly,
-    sortOption, scan, currentPage, pageSize,
+    sortOption, scan, currentPage, pageSize, filters, owners, profiles, official, profileGroups,
   });
+  useLinkSearchPosts(directory, section === 'library' && library.filtered && searchText === searchQuery
+    ? library.results : undefined);
+  const cards = useMemo(() => ({
+    directory, onAddArtist: setAssignTo,
+    thumbnailRules: preferences.thumbnailRules, bookmarkTypes: preferences.bookmarkTypes,
+    folderMenuItems: library.folderMenuItems, onAddBookmarkType: preferences.addType,
+    folderNames: library.folderNamesById,
+  }), [directory, preferences.thumbnailRules, preferences.bookmarkTypes, preferences.addType,
+    library.folderMenuItems, library.folderNamesById]);
   const atScope = Boolean(showUnavailableOnly && scan.scope &&
     scan.scope.folderId === currentFolderId && scan.scope.domain === selectedDomain &&
-    scan.scope.searchQuery.trim() === searchText.trim());
+    scan.scope.searchQuery.trim() === searchText.trim() && sameLibraryFilters(scan.scope.filters, filters));
 
   useEffect(() => {
     if (searchText === searchQuery) return;
@@ -71,19 +91,18 @@ export default function BookmarkView() {
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
   const navigate = useCallback((id: string) => {
     setDrawerOpen(false);
-    setRules(false);
+    setSection('library');
     setSelectedDomain(null);
-    setShowUnavailableOnly(false);
+    setFilters(defaultLibraryFilters);
     setSearchText('');
     void dispatch(navigateToFolder(id));
   }, [dispatch]);
 
-  const selectSection = useCallback((section: 'library' | 'detected' | 'rules') => {
-    setRules(section === 'rules');
+  const selectSection = useCallback((section: LibrarySection) => {
+    setSection(section);
+    if (section === 'art' || section === 'artH') setArtistSearch('');
     setDrawerOpen(false);
-    if (section === 'rules') return;
-    setShowUnavailableOnly(section === 'detected');
-    changePage(1);
+    if (section === 'library' || section === 'detected') changePage(1);
   }, [changePage]);
 
   async function refresh() {
@@ -92,6 +111,7 @@ export default function BookmarkView() {
       await Promise.all([
         dispatch(fetchTreeAndBookmarks()).unwrap(), dispatch(fetchCategories()).unwrap(),
       ]);
+      directory.reload();
       setNotice('Favoritos actualizados');
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
@@ -105,9 +125,10 @@ export default function BookmarkView() {
     if (searchText !== searchQuery) dispatch(setSearchQuery(searchText));
     // A click can arrive before the search debounce expires.
     const candidates = searchText === searchQuery ? library.candidates :
-      getScanCandidates(filterBookmarks(library.all, searchText, selectedDomain));
+      getScanCandidates(filterByArtists(filterBookmarks(library.all, searchText, selectedDomain, filters, profiles),
+        filters, owners, official, profileGroups));
     const started = await scanner.start(candidates, {
-      folderId: currentFolderId, searchQuery: searchText, domain: selectedDomain,
+      folderId: currentFolderId, searchQuery: searchText, domain: selectedDomain, filters,
     });
     if (started) selectSection('detected');
   }
@@ -120,6 +141,7 @@ export default function BookmarkView() {
       setSearchText(scope.searchQuery);
       dispatch(setSearchQuery(scope.searchQuery));
       setSelectedDomain(scope.domain);
+      setFilters(scope.filters ?? defaultLibraryFilters);
       selectSection('detected');
       scanner.setError(null);
     } catch (error) {
@@ -137,19 +159,23 @@ export default function BookmarkView() {
   const running = scan.status === 'running';
   return (
     <div className="app-shell">
-      <LibrarySidebar open={drawerOpen} onClose={closeDrawer} rules={rules}
-        detectedOnly={showUnavailableOnly} detectedCount={library.unavailableCount}
+      <LibrarySidebar open={drawerOpen} onClose={closeDrawer} section={section}
+        detectedCount={library.unavailableCount}
         onSection={selectSection}
         onNavigate={navigate} />
       <div className="workspace">
-        <LibraryToolbar rules={rules} onMenu={() => setDrawerOpen(true)}
-          searchText={searchText} setSearchText={setSearchText}
+        <LibraryToolbar rules={section === 'rules'} artists={artists} onMenu={() => setDrawerOpen(true)}
+          searchText={artists ? artistSearch : searchText} setSearchText={artists ? setArtistSearch : setSearchText}
           refreshing={refreshing} refresh={refresh} loading={loading}
           checkingDomains={checkingDomains} setCheckingDomains={setCheckingDomains} setDomainError={setDomainError}
           onScan={toggleScan} busy={scanner.busy} running={running} complete={scan.status === 'complete'}
           count={library.candidates.length} checked={library.checked} />
         <main className="library">
-          {rules ? (
+          {artists ? (
+            <Suspense fallback={<CircularProgress aria-label="Cargando artistas" />}>
+              <ArtistsView key={section} group={section} cards={cards} query={artistSearch} clearQuery={() => setArtistSearch('')} />
+            </Suspense>
+          ) : section === 'rules' ? (
             <Suspense fallback={<CircularProgress aria-label="Cargando reglas" />}>
               <ThumbnailRulesView rules={preferences.thumbnailRules} onSaveRules={preferences.saveRules}
                 storageError={preferences.thumbnailRulesError} />
@@ -166,7 +192,7 @@ export default function BookmarkView() {
               <div className="library-heading">
                 <h1>{showUnavailableOnly ? 'Enlaces caídos' : title}</h1>
                 <ViewControls view={viewMode} sort={sortOption} size={pageSize}
-                  onView={setViewMode} onSort={setSortOption}
+                  onView={setViewMode} onSort={value => { setSortOption(value); changePage(1); }}
                   onSize={size => dispatch(setPageSize(size))} />
               </div>
               <ScanPanel scan={scan} disabled={loading || checkingDomains || scanner.busy || !!moveIds}
@@ -175,12 +201,17 @@ export default function BookmarkView() {
                 toggle={() => selectSection(showUnavailableOnly ? 'library' : 'detected')}
                 returnToScope={returnToScope}
                 move={() => setMoveIds(library.items.map(item => item.id))} />
+              <BookmarkFilters filters={filters} types={preferences.bookmarkTypes}
+                change={value => { setFilters(value); changePage(1); }} />
               <DomainFilters domains={library.domains} selected={selectedDomain} detected={library.detectedByDomain}
                 detectedOnly={showUnavailableOnly} select={domain => { setSelectedDomain(domain); changePage(1); }} />
 
               {domainError && <Alert severity="error" onClose={() => setDomainError(null)}>{domainError}</Alert>}
               {scanner.error && <Alert severity="error">{scanner.error}</Alert>}
               {preferences.bookmarkTypesError && <Alert severity="error">{preferences.bookmarkTypesError}</Alert>}
+              {directory.failure && !directory.active && (
+                <Alert severity="error" onClose={directory.dismissError}>{directory.failure}</Alert>
+              )}
               {error && <Alert severity="error">{error}</Alert>}
               {loading && <div className="empty-state"><CircularProgress aria-label="Cargando favoritos" /></div>}
 
@@ -203,10 +234,7 @@ export default function BookmarkView() {
                   {hasResults ? (
                     <div className={viewMode === 'list' ? 'bookmark-list' : 'bookmark-grid'}>
                       {library.pageItems.map(bookmark => (
-                        <BookmarkCard key={bookmark.id} bookmark={bookmark}
-                          thumbnailRules={preferences.thumbnailRules} bookmarkTypes={preferences.bookmarkTypes}
-                          folderMenuItems={library.folderMenuItems} onAddBookmarkType={preferences.addType}
-                          bookmarkFolderName={library.folderNamesById.get(bookmark.folderId) || bookmark.folderName || 'Sin carpeta'}
+                        <BookmarkCard key={bookmark.id} bookmark={bookmark} cards={cards}
                           onDismissDetected={showUnavailableOnly ? scanner.dismiss : undefined} />
                       ))}
                     </div>
@@ -216,7 +244,10 @@ export default function BookmarkView() {
                       <strong>{showUnavailableOnly
                         ? running ? 'Buscando enlaces caídos…' : 'Sin enlaces caídos en este filtro'
                         : library.filtered ? 'No hay coincidencias' : 'Esta carpeta está vacía'}</strong>
-                      {library.filtered && <Button onClick={() => navigate(currentFolderId)}>Quitar filtros</Button>}
+                      {library.filtered && <Button onClick={() => {
+                        if (sortOption === 'artists-desc') setSortOption('date-desc');
+                        navigate(currentFolderId);
+                      }}>Quitar filtros</Button>}
                     </div>
                   )}
                   <BookmarkPagination {...pagination} placement="bottom" />
@@ -226,6 +257,16 @@ export default function BookmarkView() {
           )}
         </main>
       </div>
+      {directory.active && (
+        <Suspense fallback={<CircularProgress aria-label="Cargando ficha" />}>
+          <ArtistDetail key={directory.active.id} artist={directory.active} cards={cards} pageSize={pageSize} />
+        </Suspense>
+      )}
+      {assignTo && (
+        <Suspense fallback={<CircularProgress aria-label="Cargando artistas" />}>
+          <ArtistPicker cards={cards} post={assignTo} pageSize={pageSize} close={() => setAssignTo(null)} />
+        </Suspense>
+      )}
       {moveIds && <MoveFilteredDialog ids={moveIds} close={() => setMoveIds(null)} report={setNotice} />}
       <Snackbar open={!!notice} autoHideDuration={3500} onClose={() => setNotice('')} message={notice}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }} />

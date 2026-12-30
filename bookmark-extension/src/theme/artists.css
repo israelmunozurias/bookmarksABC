@@ -1,0 +1,95 @@
+.app-bar[data-artists=true] .library-tools { display: flex; }
+.app-bar[data-artists=true] .toolbar-actions { margin-left: auto; }
+.artist-source, .artist-panel p, .artist-detail p, .artist-search > span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.artist-panel {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  margin-block: 12px;
+  overflow: hidden;
+}
+.artist-panel summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 16px;
+  cursor: pointer;
+  font-weight: 630;
+  font-size: 14px;
+}
+.artist-panel summary:hover { background: #f7f8fc; }
+.artist-panel summary span {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.artist-panel summary svg { order: 1; margin-left: auto; color: var(--muted); }
+.artist-panel[open] summary svg { transform: rotate(180deg); }
+.artist-panel-body { padding: 0 18px 15px; }
+.artist-panel p { margin: 0 0 15px; }
+.artist-panel form { align-items: flex-start; }
+.artist-panel form .MuiTextField-root { flex: 1 1 200px; max-width: 440px; }
+.domain-card .MuiIconButton-root svg { font-size: 18px; }
+.artist-filters { margin: 22px 0 14px; }
+.artist-filters .MuiTextField-root { width: clamp(126px, 14%, 200px); }
+#artist-title { justify-content: space-between; flex-wrap: nowrap; overflow-wrap: anywhere; }
+.library.artist-detail { margin: 0; padding: 24px; }
+.artist-profile { display: grid; grid-template-columns: minmax(260px, 34%) minmax(0, 1fr); gap: 24px; }
+.artist-profile > .bookmark-card { align-self: start; }
+.artist-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 14px; margin-block: 20px 14px; }
+.artist-search { margin-top: 18px; }
+@media (max-width: 760px) {
+  .artist-profile { grid-template-columns: minmax(0, 1fr); }
+  .library.artist-detail { padding: 16px; }
+  .artist-filters .MuiTextField-root { flex: 1 1 100px; }
+  .artist-panel-body { padding-inline: 12px; }
+  .artist-panel summary { padding-inline: 12px; }
+  .artist-profile .preview-fallback { gap: 4px; }
+  .artist-profile .site-symbol { width: 32px; height: 32px; }
+  .artist-profile .preview-fallback .MuiButton-root { font-size: 10px; }
+}
+.domain-order { margin: 0 0 6px; font-size: 14px; }
+.domain-card .domain-total {
+  margin-right: auto;
+  text-align: center;
+  background: #f0f2f7;
+  border-radius: 7px;
+  padding: 2px 7px;
+  color: var(--ink);
+}
+.artist-filters .MuiTextField-root.artist-order { width: 188px; flex-basis: 188px; }
+.artist-filters + form { margin-block: 14px; }
+@media (max-width: 760px) {
+  .artist-filters .MuiTextField-root { flex-basis: 128px; }
+  .domain-card .MuiIconButton-root { padding: 4px; }
+}
+
+.artist-panel-body > section { margin-top: 18px; }
+.domain-card .bookmark-media { position: relative; }
+.domain-rank {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: white;
+  font-size: 12px;
+  font-weight: 650;
+  padding: 3px 9px;
+  pointer-events: none;
+}
+.domain-card .bookmark-title a {
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--ink);
+  text-decoration: none;
+}
+.domain-card .bookmark-title a:hover { color: var(--accent); text-decoration: underline; }
+.domain-card .bookmark-meta { margin-top: 12px; gap: 2px; flex-wrap: wrap; }
+.picker-post { margin-top: 4px; font-weight: 400; font-size: 14px; color: var(--muted); }
+.picker-selected { margin-top: 16px; }
+.artist-picker .bookmark-body > .MuiButton-root { margin-top: auto; }
+.artist-picker .bookmark-card:has(.MuiButton-root[aria-pressed=true]:enabled) { border-color: var(--accent); }

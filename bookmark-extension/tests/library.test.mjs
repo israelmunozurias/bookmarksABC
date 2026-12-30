@@ -1,19 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { build } from 'vite';
+import { loadModule } from './loadModule.mjs';
 
-// Run the actual TypeScript modules on the project's existing Node 18 + Vite toolchain.
-async function loadModule(entry) {
-  const bundle = await build({
-    configFile: false,
-    logLevel: 'silent',
-    build: { write: false, lib: { entry, formats: ['es'] } },
-  });
-  const { code } = (bundle[0] ?? bundle).output[0];
-  return import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
-}
-
-const { indexFolder, indexDetected, filterBookmarks, getScanCandidates, sortByDate, checkedInScope } =
+const { indexFolder, indexDetected, filterBookmarks, filterByArtists, sortLibrary, getScanCandidates, sortByDate, checkedInScope } =
   await loadModule('src/utils/library.ts');
 const { findPlayerFrameIds } = await loadModule('src/utils/media/embedMetadata.ts');
 const { getThumbnailData } = await loadModule('src/utils/media/thumbnailRuleUtils.ts');
@@ -100,4 +89,63 @@ test('the UI requests each origin once and stops a scan with mismatched filters'
   }), /filtros/);
   assert.deepEqual(origins, ['https://example.test/*']);
   assert.deepEqual(calls, ['dead-url-scan/handshake', 'dead-url-scan/start', 'dead-url-scan/stop']);
+});
+
+test('artist and type filters combine before sorting by distinct artist count and descending date', () => {
+  const posts = items.map((item, index) => ({
+    ...item, contentType: index === 3 ? 'Art' : 'Video', favoriteType: index === 2 ? 'auto' : 'manual',
+  }));
+  const owners = new Map([
+    [posts[0].url, [{ name: 'Ana López' }, { name: 'Leo Pérez' }]],
+    [posts[1].url, [{ name: 'Leo Pérez' }]],
+    [posts[3].url, [{ name: 'Carla' }]],
+  ]);
+  const filters = { association: 'with', artistQuery: ' LOPEZ ', contentType: 'Video', favoriteType: 'manual' };
+  const initial = filterBookmarks(posts, 'guía', null, filters);
+  assert.deepEqual(initial, posts.slice(0, 2));
+  assert.deepEqual(filterByArtists(initial, filters, owners), [posts[0]]);
+  assert.deepEqual(filterByArtists(posts, { ...filters, association: 'without', artistQuery: '' }, owners), [posts[2]]);
+  assert.deepEqual(sortLibrary(posts, 'artists-desc', owners).map(b => b.id), ['1', '4', '2', '3']);
+  assert.deepEqual(posts.map(b => b.id), ['1', '2', '3', '4']);
+});
+
+test('Art uses folder profiles before processing, combines with artist names and preserves explicit types elsewhere', () => {
+  const entries = [
+    bookmark('w', 'art', 'test.com', { contentType: 'Sin tipo' }),
+    bookmark('m', 'artH', 'test.com', { contentType: 'Video' }),
+    bookmark('p', 'elsewhere', 'test.com', { contentType: 'Art' }),
+    bookmark('n', 'elsewhere', 'test.com', { contentType: 'Sin tipo' }),
+  ];
+  const profiles = new Map(entries.slice(0, 2).map(entry => [entry.id, entry]));
+  const filters = { association: 'all', artistQuery: '', contentType: 'Art', favoriteType: '' };
+  const art = filterBookmarks(entries, '', null, filters, profiles);
+  assert.deepEqual(art, entries.slice(0, 3));
+  assert.deepEqual(filterBookmarks(entries, '', null, { ...filters, contentType: 'Sin tipo' }, profiles), [entries[3]]);
+  assert.equal(entries[1].contentType, 'Video');
+  const official = new Map([['m', { artist: { name: 'Leo Pérez' } }]]);
+  assert.deepEqual(filterByArtists(art, { ...filters, association: 'with', artistQuery: 'perez' }, new Map(), official), [entries[1]]);
+  assert.equal(sortLibrary(art, 'artists-desc', new Map(), official)[0].id, 'm');
+});
+
+test('group filters include official and pending profiles, while Ambos requires a mixed post', () => {
+  const ana = { id: 'ana', name: 'Ana' };
+  const leo = { id: 'h:leoperez', name: 'Leo Pérez' };
+  const posts = [...items, bookmark('5', 'art', 'profile.test'), bookmark('6', 'artH', 'profile.test')];
+  const owners = new Map([
+    [posts[0].url, [ana, { id: 'maria', name: 'María' }]],
+    [posts[1].url, [leo]],
+    [posts[2].url, [leo, ana]],
+  ]);
+  const official = new Map([['5', { artist: ana }]]);
+  const groups = new Map([['5', 'art'], ['6', 'artH']]);
+  const result = (association, artistQuery = '') =>
+    filterByArtists(posts, { association, artistQuery }, owners, official, groups).map(item => item.id);
+  assert.deepEqual(result('women'), ['1', '3', '5']);
+  assert.deepEqual(result('men'), ['2', '3', '6']);
+  assert.deepEqual(result('both'), ['3']);
+  assert.deepEqual(result('women', 'leo'), []);
+  assert.deepEqual(result('both', 'perez'), ['3']);
+  assert.deepEqual(result('men', 'perez'), ['2', '3']);
+  assert.deepEqual(result('with'), ['1', '2', '3', '5']);
+  assert.deepEqual(result('without'), ['4', '6']);
 });

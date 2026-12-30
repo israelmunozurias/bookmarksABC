@@ -1,9 +1,11 @@
 import { useMemo } from 'react';
-import type { Bookmark, FolderNode, SortOption } from '../types/bookmark';
+import { sameLibraryFilters, type Bookmark, type FolderNode, type LibraryFilters, type SortOption } from '../types/bookmark';
 import type { DeadUrlScanState } from '../types/deadUrlScan';
+import type { ArtistGroup } from '../utils/artists';
 import { getFolderAndDescendantIds, getFolderMenuItemsFromFolders } from '../utils/bookmarkUtils';
 import {
-  checkedInScope, filterBookmarks, getScanCandidates, indexDetected, indexFolder, sortByDate,
+  checkedInScope, filterBookmarks, filterByArtists, getScanCandidates, indexDetected, indexFolder, sortLibrary,
+  type OfficialSites, type PostOwners,
 } from '../utils/library';
 
 interface LibraryOptions {
@@ -12,6 +14,11 @@ interface LibraryOptions {
   currentFolderId: string;
   searchQuery: string;
   selectedDomain: string | null;
+  filters: LibraryFilters;
+  owners: PostOwners;
+  profiles: Map<string, Bookmark>;
+  profileGroups: Map<string, ArtistGroup>;
+  official: OfficialSites;
   showUnavailableOnly: boolean;
   sortOption: SortOption;
   scan: DeadUrlScanState;
@@ -21,7 +28,7 @@ interface LibraryOptions {
 
 export function useLibrary({
   bookmarks, folders, currentFolderId, searchQuery, selectedDomain,
-  showUnavailableOnly, sortOption, scan, currentPage, pageSize,
+  showUnavailableOnly, sortOption, scan, currentPage, pageSize, filters, owners, profiles, official, profileGroups,
 }: LibraryOptions) {
   const folderIds = useMemo(() => getFolderAndDescendantIds(folders, currentFolderId),
     [folders, currentFolderId]);
@@ -31,8 +38,10 @@ export function useLibrary({
     [folders, currentFolderId]);
   const folderMenuItems = useMemo(() => getFolderMenuItemsFromFolders(folders), [folders]);
   const folderNamesById = useMemo(() => new Map(folders.map(item => [item.id, item.title])), [folders]);
-  const matching = useMemo(() => filterBookmarks(folder.all, searchQuery, selectedDomain),
-    [folder, searchQuery, selectedDomain]);
+  const results = useMemo(() => filterBookmarks(folder.all, searchQuery, selectedDomain, filters, profiles),
+    [folder, searchQuery, selectedDomain, filters, profiles]);
+  const matching = useMemo(() => filterByArtists(results, filters, owners, official, profileGroups),
+    [results, filters, owners, official, profileGroups]);
   const candidates = useMemo(() => getScanCandidates(matching), [matching]);
   const checked = useMemo(() => checkedInScope(scan, candidates), [scan, candidates]);
   const detected = useMemo(() => indexDetected(folder.byId, scan.results), [folder, scan.results]);
@@ -42,10 +51,11 @@ export function useLibrary({
 
   // Folder browsing shows direct children. Search, scans and domain filters
   // include nested folders. Only re-sort when the collection or order changes.
-  const filtered = Boolean(searchQuery.trim() || selectedDomain || showUnavailableOnly);
+  const filtered = Boolean(searchQuery.trim() || selectedDomain || showUnavailableOnly ||
+    !sameLibraryFilters(filters) || sortOption === 'artists-desc');
   const atTreeRoot = folders[0]?.id === currentFolderId && folders[0]?.parentId === null;
   const source = filtered || atTreeRoot ? matching : folder.direct;
-  const sorted = useMemo(() => sortByDate(source, sortOption), [source, sortOption]);
+  const sorted = useMemo(() => sortLibrary(source, sortOption, owners, official), [source, sortOption, owners, official]);
   const items = useMemo(() => showUnavailableOnly
     ? sorted.filter(item => detected.ids.has(item.id)) : sorted,
     [sorted, showUnavailableOnly, detected]);
@@ -61,7 +71,7 @@ export function useLibrary({
 
   return {
     folderMenuItems, folderNamesById, subFolders: filtered ? [] : children, filtered,
-    all: folder.all, candidates, checked, domains, detectedByDomain: detected.byDomain,
+    all: folder.all, results, candidates, checked, domains, detectedByDomain: detected.byDomain,
     unavailableCount, items, pageItems, page, totalPages,
   };
 }

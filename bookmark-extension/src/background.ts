@@ -1,4 +1,5 @@
 import { buildScanQueue, scanQueue } from "./utils/scanQueue";
+import { isLibraryFilters } from "./types/bookmark";
 import {
   DEAD_URL_SCAN_ALARM_NAME,
   DEAD_URL_SCAN_PROTOCOL_VERSION,
@@ -268,11 +269,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       return false;
     }
     const { bookmarkIds } = command;
-    const filter = {
+    const filter: DeadUrlScanScope = {
       folderId: command.scope.folderId,
       searchQuery: command.scope.searchQuery,
       domain: command.scope.domain,
     };
+    if ("filters" in command.scope) {
+      if (!isLibraryFilters(command.scope.filters)) {
+        sendResponse({ ok: false, error: "Los filtros de favoritos no son válidos." });
+        return false;
+      }
+      filter.filters = command.scope.filters;
+    }
     operation = enqueue(() => startScan(bookmarkIds, filter));
   } else if (command.type === "dead-url-scan/stop") {
     operation = enqueue(stopScan);

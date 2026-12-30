@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { loadModule } from './loadModule.mjs';
+
+const { default: reducer, fetchTreeAndBookmarks, reclassifyArtistSites, updateBookmark } =
+  await loadModule('src/store/bookmarkSlice.ts');
+
+test('reclassification survives Chrome reload and other edits, and selecting Art restores just that profile', async t => {
+  const previous = globalThis.chrome;
+  t.after(() => { globalThis.chrome = previous; });
+  const sites = ['a', 'b'].map(id => ({ id, title: id, parentId: '62150', url: 'https://profile.test/' + id }));
+  const folder = { id: '62150', parentId: '1', title: 'art', children: sites };
+  const tree = [{ id: '0', children: [{ id: '1', parentId: '0', title: 'Barra de favoritos', children: [folder] }] }];
+  let data = { bookmarks_data: [{ id: 'a', rating: 3, categories: ['Cine'] }] };
+  let writes = 0;
+  globalThis.chrome = {
+    bookmarks: { getTree: async () => structuredClone(tree) },
+    storage: { local: {
+      get: async () => structuredClone(data),
+      set: async values => { data = structuredClone(values); writes++; },
+    } },
+  };
+  let slice;
+  const dispatch = action => { slice = reducer(slice, action); };
+  const run = thunk => thunk(dispatch, () => ({ bookmarks: slice })).unwrap();
+  await run(fetchTreeAndBookmarks());
+  await assert.rejects(run(reclassifyArtistSites({ sites, contentType: 'Art' })));
+  await assert.rejects(run(reclassifyArtistSites({ sites: [...sites, { id: 'missing', url: 'https://missing.test' }], contentType: 'Video' })));
+  assert.equal(writes, 0);
+  await run(reclassifyArtistSites({ sites, contentType: 'Video' }));
+  assert.equal(writes, 1);
+  await run(fetchTreeAndBookmarks());
+  assert.ok(slice.bookmarks.every(item => item.contentType === 'Video' && item.notArtist && item.folderId === '62150'));
+  assert.equal(slice.bookmarks[0].rating, 3);
+  assert.deepEqual(slice.bookmarks[0].categories, ['Cine']);
+  await run(updateBookmark({ ...slice.bookmarks[0], rating: 4 }));
+  await run(updateBookmark({ ...slice.bookmarks[1], contentType: 'Art' }));
+  await run(fetchTreeAndBookmarks());
+  assert.equal(slice.bookmarks[0].notArtist, true);
+  assert.equal(slice.bookmarks[0].rating, 4);
+  assert.ok(!slice.bookmarks[1].notArtist);
+  assert.equal(slice.bookmarks[1].contentType, 'Art');
+});

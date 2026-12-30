@@ -194,3 +194,27 @@ test('simultaneous dismissals cannot overwrite each other', async () => {
   assert.deepEqual(Object.keys(scanner.state().results), ['2']);
   assert.deepEqual(scanner.state().dismissedBookmarkIds, ['0', '1']);
 });
+
+test('scan results preserve library artist, content and origin filters', async () => {
+  const scanner = await createScanner(items('a', 'b'), async () => response(200));
+  const scope = { folderId: '0', searchQuery: '', domain: null, filters: {
+    association: 'with', artistQuery: 'Ana', contentType: 'Video', favoriteType: 'manual',
+  } };
+  const result = await scanner.message('start', { bookmarkIds: ['1'], scope });
+  assert.deepEqual(result.scope, scope);
+  const completed = await scanner.waitFor();
+  assert.deepEqual(completed.scope, scope);
+  assert.deepEqual(completed.bookmarkIds, ['1']);
+});
+
+test('the scanner accepts each artist group filter and returns the selected scope', async () => {
+  for (const association of ['women', 'men', 'both']) {
+    const scanner = await createScanner(items('mixed'), async () => response(200));
+    const scope = { folderId: '0', searchQuery: '', domain: null, filters: {
+      association, artistQuery: '', contentType: '', favoriteType: '',
+    } };
+    const started = await scanner.message('start', { bookmarkIds: ['0'], scope });
+    assert.deepEqual(started.scope, scope);
+    assert.deepEqual((await scanner.waitFor()).scope, scope);
+  }
+});

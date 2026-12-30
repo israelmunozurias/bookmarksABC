@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ButtonBase, Drawer, IconButton, useMediaQuery } from '@mui/material';
 import BookmarksOutlined from '@mui/icons-material/BookmarksOutlined';
+import PeopleOutlineRounded from '@mui/icons-material/PeopleOutlineRounded';
 import PhotoLibraryOutlined from '@mui/icons-material/PhotoLibraryOutlined';
 import LinkOffRounded from '@mui/icons-material/LinkOffRounded';
 import ChevronRightRounded from '@mui/icons-material/ChevronRightRounded';
@@ -9,14 +10,16 @@ import FolderOpenOutlined from '@mui/icons-material/FolderOpenOutlined';
 import CloseRounded from '@mui/icons-material/CloseRounded';
 import { useAppSelector } from '../store/hooks';
 import type { FolderNode } from '../types/bookmark';
+import { artistGroups, groupInfo, type ArtistGroup } from '../utils/artists';
+
+export type LibrarySection = 'library' | ArtistGroup | 'detected' | 'rules';
 
 interface SidebarProps {
   open: boolean;
   onClose: () => void;
-  rules: boolean;
-  detectedOnly: boolean;
+  section: LibrarySection;
   detectedCount: number;
-  onSection: (section: 'library' | 'detected' | 'rules') => void;
+  onSection: (section: LibrarySection) => void;
   onNavigate: (id: string) => void;
 }
 
@@ -101,7 +104,7 @@ const FolderTree = React.memo(function FolderTree({ onNavigate }: Pick<SidebarPr
 
 function LibrarySidebar(props: SidebarProps) {
   const mobile = useMediaQuery('(max-width: 899px)');
-  const { open, onClose, rules, detectedOnly, detectedCount } = props;
+  const { open, onClose, section, detectedCount } = props;
   const content = (
     <aside className="sidebar">
       <div className="brand">
@@ -114,17 +117,22 @@ function LibrarySidebar(props: SidebarProps) {
         {mobile && <IconButton aria-label="Cerrar menú" onClick={onClose}><CloseRounded /></IconButton>}
       </div>
       <nav aria-label="Secciones" className="sidebar-nav">
-        <ButtonBase className="nav-item" aria-current={!rules && !detectedOnly} onClick={() => props.onSection('library')}>
+        <ButtonBase className="nav-item" aria-current={section === 'library'} onClick={() => props.onSection('library')}>
           <BookmarksOutlined />Biblioteca
         </ButtonBase>
-        <ButtonBase className="nav-item" aria-current={!rules && detectedOnly} onClick={() => props.onSection('detected')}>
+        {artistGroups.map(group => (
+          <ButtonBase key={group} className="nav-item" aria-current={section === group} onClick={() => props.onSection(group)}>
+            <PeopleOutlineRounded />Artistas · {groupInfo[group].label}
+          </ButtonBase>
+        ))}
+        <ButtonBase className="nav-item" aria-current={section === 'detected'} onClick={() => props.onSection('detected')}>
           <LinkOffRounded />Enlaces caídos<span className="nav-count">{detectedCount}</span>
         </ButtonBase>
       </nav>
       <h2 className="sidebar-heading">Carpetas</h2>
       <FolderTree onNavigate={props.onNavigate} />
       <div className="sidebar-footer">
-        <ButtonBase className="nav-item" aria-current={rules} onClick={() => props.onSection('rules')}>
+        <ButtonBase className="nav-item" aria-current={section === 'rules'} onClick={() => props.onSection('rules')}>
           <PhotoLibraryOutlined />Reglas de miniaturas
         </ButtonBase>
       </div>

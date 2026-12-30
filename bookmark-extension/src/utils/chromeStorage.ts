@@ -61,6 +61,7 @@ export const loadBookmarks = async (): Promise<BookmarkMetadata[]> => {
       metadata.favoriteType = item.favoriteType;
     }
     if (typeof item.contentType === 'string') metadata.contentType = item.contentType;
+    if (item.notArtist === true) metadata.notArtist = true;
     if (
       typeof item.rating === 'number' &&
       Number.isInteger(item.rating) &&

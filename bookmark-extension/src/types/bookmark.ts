@@ -14,6 +14,7 @@ export interface Bookmark {
   favoriteType: "manual" | "auto";
   isDead: boolean;
   contentType: string;
+  notArtist?: boolean;
   rating: number;
 }
 
@@ -23,6 +24,7 @@ export interface BookmarkMetadata {
   categories?: string[];
   favoriteType?: "manual" | "auto";
   contentType?: string;
+  notArtist?: boolean;
   rating?: number;
 }
 
@@ -53,7 +55,33 @@ export interface Category {
 
 export type ViewMode = "grid" | "list";
 
-export type SortOption = "date-desc" | "date-asc";
+export type SortOption = "date-desc" | "date-asc" | "artists-desc";
+
+export const artistAssociations = ['all', 'with', 'without', 'women', 'men', 'both'] as const;
+
+export interface LibraryFilters {
+  association: typeof artistAssociations[number];
+  artistQuery: string;
+  contentType: string;
+  favoriteType: '' | Bookmark['favoriteType'];
+}
+
+export const defaultLibraryFilters: LibraryFilters = {
+  association: 'all', artistQuery: '', contentType: '', favoriteType: '',
+};
+
+export function sameLibraryFilters(a = defaultLibraryFilters, b = defaultLibraryFilters) {
+  return a.association === b.association && a.artistQuery === b.artistQuery &&
+    a.contentType === b.contentType && a.favoriteType === b.favoriteType;
+}
+
+export function isLibraryFilters(value: unknown): value is LibraryFilters {
+  if (!value || typeof value !== 'object') return false;
+  const fields = value as Partial<LibraryFilters>;
+  return fields.association !== undefined && artistAssociations.includes(fields.association) &&
+    typeof fields.artistQuery === 'string' && typeof fields.contentType === 'string' &&
+    (fields.favoriteType === '' || fields.favoriteType === 'auto' || fields.favoriteType === 'manual');
+}
 
 /** Current folder being viewed */
 export interface CurrentFolder {

@@ -299,3 +299,21 @@
 @media (prefers-reduced-motion: reduce) {
   .folder-card, .bookmark-card { transition: none; }
 }
+
+.bookmark-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 14px 0 16px;
+}
+.bookmark-filters .MuiTextField-root { min-width: 0; width: 158px; }
+.bookmark-filters .artist-query { flex: 1 1 200px; max-width: 340px; }
+.bookmark-artists .MuiButton-root { padding: 2px 6px; font-size: 12px; }
+.bookmark-artists .MuiButton-startIcon { margin-right: 5px; }
+.bookmark-artists .MuiButton-startIcon > svg { font-size: 16px; }
+@media (max-width: 760px) {
+  .bookmark-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bookmark-filters .MuiTextField-root { width: 100%; max-width: none; }
+  .bookmark-filters .MuiButton-root { justify-self: start; }
+}

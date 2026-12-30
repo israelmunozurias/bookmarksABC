@@ -62,6 +62,7 @@ const mergeStoredMetadata = (
       bookmark.categories = stored.categories ?? bookmark.categories;
       bookmark.favoriteType = stored.favoriteType ?? bookmark.favoriteType;
       bookmark.contentType = stored.contentType ?? bookmark.contentType;
+      if (stored.notArtist) bookmark.notArtist = true;
       bookmark.rating = stored.rating ?? bookmark.rating;
     }
     bookmark.isDead = deadFolderIds.has(bookmark.folderId);
@@ -101,6 +102,7 @@ const upsertStoredBookmark = (
     categories: bookmark.categories,
     favoriteType: bookmark.favoriteType,
     contentType: bookmark.contentType,
+    ...(bookmark.notArtist && { notArtist: true }),
     rating: bookmark.rating,
   };
   const index = storedBookmarks.findIndex((item) => item.id === bookmark.id);
@@ -221,6 +223,9 @@ export const updateBookmark = createAsyncThunk(
       const currentBookmark = state.bookmarks.bookmarks.find(
         (item) => item.id === bookmark.id,
       );
+      if (bookmark.contentType === "Art" && bookmark.notArtist) {
+        bookmark = { ...bookmark, notArtist: false };
+      }
       if (!currentBookmark || currentBookmark.title !== bookmark.title) {
         await chrome.bookmarks.update(bookmark.id, { title: bookmark.title });
       }
@@ -231,6 +236,32 @@ export const updateBookmark = createAsyncThunk(
       return rejectWithValue(
         error instanceof Error ? error.message : "Unknown error",
       );
+    }
+  },
+);
+
+// Store the type and the exclusion in a single write. No Chrome bookmarks
+// are moved or deleted, even when reclassifying an entire artist.
+export const reclassifyArtistSites = createAsyncThunk(
+  "bookmarks/reclassifyArtistSites",
+  async ({ sites, contentType }: { sites: Pick<Bookmark, "id" | "url">[]; contentType: string },
+    { getState, rejectWithValue }) => {
+    try {
+      if (!contentType.trim() || contentType === "Art") throw new Error("Elige otro tipo de favorito.");
+      const targets = new Map(sites.map(site => [site.id, site.url]));
+      const { bookmarks } = (getState() as { bookmarks: BookmarkState }).bookmarks;
+      const current = bookmarks.filter(item => targets.get(item.id) === item.url);
+      if (!current.length || current.length !== targets.size) {
+        throw new Error("Las webs cambiaron. Actualiza los favoritos y vuelve a intentarlo.");
+      }
+      const stored = new Map((await loadBookmarks()).map(item => [item.id, item]));
+      for (const { id } of current) {
+        stored.set(id, { ...stored.get(id), id, contentType, notArtist: true });
+      }
+      await saveBookmarks([...stored.values()]);
+      return { ids: [...targets.keys()], contentType };
+    } catch (error) {
+      return rejectWithValue(error instanceof Error ? error.message : "No se pudo cambiar el tipo.");
     }
   },
 );
@@ -447,6 +478,14 @@ const bookmarkSlice = createSlice({
       })
       .addCase(updateBookmark.fulfilled, (state, action) => {
         replaceBookmarkInState(state, action.payload);
+      })
+      .addCase(reclassifyArtistSites.fulfilled, (state, { payload }) => {
+        const ids = new Set(payload.ids);
+        for (const item of state.bookmarks) {
+          if (!ids.has(item.id)) continue;
+          item.contentType = payload.contentType;
+          item.notArtist = true;
+        }
       })
       .addCase(addCategoryToBookmark.fulfilled, (state, action) => {
         replaceBookmarkInState(state, action.payload);

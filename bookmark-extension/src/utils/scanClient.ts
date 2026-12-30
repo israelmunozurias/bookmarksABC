@@ -1,4 +1,4 @@
-import type { Bookmark } from '../types/bookmark';
+import { sameLibraryFilters, type Bookmark } from '../types/bookmark';
 import { DEAD_URL_SCAN_PROTOCOL_VERSION, type DeadUrlScanScope } from '../types/deadUrlScan';
 
 type ScanCommand =
@@ -39,7 +39,7 @@ export async function requestScan(candidates: Bookmark[], scope: DeadUrlScanScop
     type: 'dead-url-scan/start', scope, bookmarkIds: candidates.map(item => item.id),
   });
   if (actual?.folderId !== scope.folderId || actual.searchQuery !== scope.searchQuery ||
-      actual.domain !== scope.domain || typeof total !== 'number' ||
+      actual.domain !== scope.domain || !sameLibraryFilters(actual.filters, scope.filters) || typeof total !== 'number' ||
       !Number.isInteger(total) || total < 0 || total > candidates.length) {
     await sendScanCommand({ type: 'dead-url-scan/stop' });
     throw new Error('Se detuvo el escaneo porque los filtros confirmados no coinciden.');

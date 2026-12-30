@@ -172,3 +172,48 @@
   .bookmark-list .bookmark-media { width: 100%; }
   .bookmark-list .bookmark-body { padding-inline: 16px; }
 }
+.bookmark-artists {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+  font-size: 13px;
+  margin-top: 7px;
+  color: var(--muted);
+}
+.bookmark-artists a {
+  color: var(--accent);
+  font-weight: 600;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+.bookmark-artists a:hover { color: #3926b3; }
+.bookmark-artist-row {
+  display: flex;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+  align-items: baseline;
+  gap: 4px 9px;
+}
+.bookmark-artist-row > span { font-size: 12px; }
+.bookmark-artist-link { display: inline-flex; align-items: center; min-width: 0; gap: 2px; }
+.bookmark-artist-link .MuiIconButton-root { color: var(--muted); padding: 4px; }
+.bookmark-artist-link .MuiIconButton-root:hover { color: var(--accent); }
+.bookmark-artist-link .MuiIconButton-root svg { font-size: 15px; }
+.artist-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.profile-link { border-top: 1px solid var(--line); padding-top: 7px; margin-top: 10px; font-size: 14px; }
+.bookmark-tags .artist-type { background: #efedff; color: #5340c5; }
+.library button.rule-image { background-color: #151927; }
+.website-preview > button, .website-preview > button img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.preview-fallback button.site-symbol::after { content: ""; position: absolute; inset: 0; }
+.preview-fallback button.site-symbol:focus-visible::after { box-shadow: inset 0 0 0 3px var(--accent); }
+.preview-fallback button.site-symbol ~ .MuiButton-root { z-index: 1; }
+.profile-link strong { font-size: 12px; color: #10755d; }
+.profile-link .artist-row > button { margin-left: auto; }
+.profile-link form { margin-block: 10px; overflow-wrap: anywhere; }
+.profile-link form .MuiTextField-root { flex: 1 1 200px; }

@@ -9,6 +9,8 @@ interface WebsitePreviewProps {
   title: string;
   faviconUrl?: string;
   onOpen?: () => void;
+  onDetails?: () => void;
+  actionLabel?: string;
 }
 
 interface PreviewState {
@@ -28,7 +30,7 @@ const initialState: PreviewState = {
   error: null,
 };
 
-const WebsitePreview: React.FC<WebsitePreviewProps> = ({ url, title, faviconUrl, onOpen }) => {
+const WebsitePreview: React.FC<WebsitePreviewProps> = ({ url, title, faviconUrl, onOpen, onDetails, actionLabel }) => {
   const [preview, setPreview] = useState<PreviewState>(initialState);
 
   const container = useRef<HTMLDivElement>(null);
@@ -121,21 +123,24 @@ const WebsitePreview: React.FC<WebsitePreviewProps> = ({ url, title, faviconUrl,
 
   const host = new URL(url).hostname.replace(/^www\./, '');
   const tone = Array.from(host).reduce((sum, char) => sum + char.charCodeAt(0), 0) % 5;
+  function previewLink(content: React.ReactNode, className?: string) {
+    return onDetails ? (
+      <button className={className} onClick={onDetails} aria-label={actionLabel ?? `Ver detalle de ${title}`}>{content}</button>
+    ) : (
+      <a className={className} href={url} target="_blank" rel="noopener noreferrer" onClick={onOpen}
+        aria-label={`Abrir ${title}`} title={preview.pageTitle || title}>{content}</a>
+    );
+  }
   return (
     <div ref={container} className={`media-frame website-preview tone-${tone}`}>
-      {preview.imageUrl ? (
-        <a href={url} target="_blank" rel="noopener noreferrer" onClick={onOpen}>
-          <img src={preview.imageUrl} alt={preview.pageTitle || title}
-            onError={() => setPreview(current => ({ ...current, imageUrl: null }))} />
-        </a>
+      {preview.imageUrl ? previewLink(
+        <img src={preview.imageUrl} alt={preview.pageTitle || title}
+          onError={() => setPreview(current => ({ ...current, imageUrl: null }))} />
       ) : (
         <div className="preview-fallback">
-          <a className="site-symbol" href={url} target="_blank" rel="noopener noreferrer"
-            onClick={onOpen} aria-label={`Abrir ${title}`} title={preview.pageTitle || title}>
-            {faviconUrl && !iconFailed
-              ? <img src={faviconUrl} width="30" height="30" alt="" onError={() => setIconFailed(true)} />
-              : host.charAt(0).toUpperCase() || <Language />}
-          </a>
+          {previewLink(faviconUrl && !iconFailed
+            ? <img src={faviconUrl} width="30" height="30" alt="" onError={() => setIconFailed(true)} />
+            : host.charAt(0).toUpperCase() || <Language />, 'site-symbol')}
           <strong className="ellipsis">{host}</strong>
           {preview.status === 'loading' && <CircularProgress size={15} />}
           {preview.status === 'permission-required' && (

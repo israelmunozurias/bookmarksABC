@@ -14,10 +14,11 @@ import RadarRounded from '@mui/icons-material/RadarRounded';
 import StopRounded from '@mui/icons-material/StopRounded';
 import ExpandMoreRounded from '@mui/icons-material/ExpandMoreRounded';
 import { DomainCheck } from './DomainCheck';
-import type { SortOption, ViewMode } from '../types/bookmark';
+import { defaultLibraryFilters, sameLibraryFilters, type LibraryFilters, type SortOption, type ViewMode } from '../types/bookmark';
 
 interface ToolbarProps {
   rules: boolean;
+  artists: boolean;
   onMenu: () => void;
   searchText: string;
   setSearchText: (value: string) => void;
@@ -39,6 +40,7 @@ export function LibraryToolbar(props: ToolbarProps) {
   const input = useRef<HTMLInputElement>(null);
   const compact = useMediaQuery('(max-width: 1100px)');
   const { rules, searchText, setSearchText, running, checked, count } = props;
+  const searchLabel = props.artists ? 'Buscar por artista o URL' : 'Buscar por título, URL o categoría';
   useEffect(() => {
     if (rules) return;
     function onKeyDown(event: KeyboardEvent) {
@@ -54,7 +56,7 @@ export function LibraryToolbar(props: ToolbarProps) {
 
   const label = running ? 'Detener escaneo' : checked ? 'Reanudar escaneo' : 'Iniciar escaneo';
   return (
-    <header className="app-bar" data-rules={rules}>
+    <header className="app-bar" data-rules={rules} data-artists={props.artists}>
       <IconButton className="mobile-menu" aria-label="Abrir menú" onClick={props.onMenu}>
         <MenuRounded />
       </IconButton>
@@ -63,9 +65,9 @@ export function LibraryToolbar(props: ToolbarProps) {
         <TextField className="search" size="small" inputRef={input} value={searchText}
           onChange={event => setSearchText(event.target.value)}
           onKeyDown={event => { if (event.key === 'Escape') setSearchText(''); }}
-          placeholder={compact ? 'Buscar favoritos' : 'Buscar por título, URL o categoría'}
-          title="Buscar por título, URL o categoría"
-          inputProps={{ 'aria-label': 'Buscar favoritos', 'aria-keyshortcuts': '/' }}
+          placeholder={compact && !props.artists ? 'Buscar favoritos' : searchLabel}
+          title={searchLabel}
+          inputProps={{ 'aria-label': props.artists ? 'Buscar artistas' : 'Buscar favoritos', 'aria-keyshortcuts': '/' }}
           InputProps={{
             startAdornment: <InputAdornment position="start"><SearchRounded /></InputAdornment>,
             endAdornment: searchText
@@ -82,10 +84,10 @@ export function LibraryToolbar(props: ToolbarProps) {
               {props.refreshing ? <CircularProgress size={18} /> : <RefreshRounded />}
             </IconButton>
           </Tooltip>
-          <DomainCheck checking={props.checkingDomains}
+          {!props.artists && <DomainCheck checking={props.checkingDomains}
             onChecking={props.setCheckingDomains} onError={props.setDomainError}
-            disabled={running || props.loading || props.busy} />
-          {!props.complete && (
+            disabled={running || props.loading || props.busy} />}
+          {!props.artists && !props.complete && (
             <Button variant="contained" color={running ? 'error' : 'primary'}
               startIcon={running ? <StopRounded /> : <RadarRounded />}
               onClick={props.onScan}
@@ -113,10 +115,11 @@ export function ViewControls({ view, sort, size, onView, onSort, onSize }: ViewC
   return (
     <div className="view-controls">
       <Select size="small" value={sort} onChange={e => onSort(e.target.value as SortOption)}
-        inputProps={{ 'aria-label': 'Ordenar por fecha' }}
+        inputProps={{ 'aria-label': 'Ordenar favoritos' }}
         startAdornment={<SortRounded sx={{ fontSize: 17, mr: 0.75 }} />}>
         <MenuItem value="date-desc">Más recientes</MenuItem>
         <MenuItem value="date-asc">Más antiguos</MenuItem>
+        <MenuItem value="artists-desc">Más artistas</MenuItem>
       </Select>
       <Select size="small" value={size} onChange={e => onSize(Number(e.target.value))}
         inputProps={{ 'aria-label': 'Favoritos por página' }}>
@@ -131,30 +134,75 @@ export function ViewControls({ view, sort, size, onView, onSort, onSize }: ViewC
   );
 }
 
+interface FilterProps {
+  filters: LibraryFilters;
+  types: string[];
+  change: (filters: LibraryFilters) => void;
+}
+
+export function BookmarkFilters({ filters, types, change }: FilterProps) {
+  return (
+    <div className="bookmark-filters" role="group" aria-label="Filtros de favoritos">
+      <TextField select label="Artistas" size="small" value={filters.association}
+        onChange={event => change({
+          ...filters, association: event.target.value as LibraryFilters['association'],
+          artistQuery: event.target.value === 'without' ? '' : filters.artistQuery,
+        })}>
+        <MenuItem value="all">Todos</MenuItem>
+        <MenuItem value="with">Con artista</MenuItem>
+        <MenuItem value="without">Sin artista</MenuItem>
+        <MenuItem value="women">Mujeres</MenuItem>
+        <MenuItem value="men">Hombres</MenuItem>
+        <MenuItem value="both">Ambos</MenuItem>
+      </TextField>
+      <TextField type="search" className="artist-query" size="small" label="Buscar artista"
+        value={filters.artistQuery} onChange={event => change({
+          ...filters, artistQuery: event.target.value,
+          association: filters.association === 'without' ? 'all' : filters.association,
+        })} InputProps={{ startAdornment: <InputAdornment position="start"><SearchRounded /></InputAdornment> }} />
+      <TextField select label="Tipo de favorito" size="small" value={filters.contentType}
+        InputLabelProps={{ shrink: true }} SelectProps={{ displayEmpty: true }}
+        onChange={event => change({ ...filters, contentType: event.target.value })}>
+        <MenuItem value="">Todos</MenuItem>
+        {types.map(type => <MenuItem key={type} value={type}>{type}</MenuItem>)}
+      </TextField>
+      <TextField select label="Origen" size="small" value={filters.favoriteType}
+        InputLabelProps={{ shrink: true }} SelectProps={{ displayEmpty: true }}
+        onChange={event => change({ ...filters, favoriteType: event.target.value as LibraryFilters['favoriteType'] })}>
+        <MenuItem value="">Todos</MenuItem>
+        <MenuItem value="manual">Manual</MenuItem>
+        <MenuItem value="auto">Auto</MenuItem>
+      </TextField>
+      {!sameLibraryFilters(filters) && <Button onClick={() => change(defaultLibraryFilters)}>Limpiar filtros</Button>}
+    </div>
+  );
+}
+
 interface DomainProps {
   domains: { domain: string; count: number }[];
-  detected: Map<string, number>;
-  detectedOnly: boolean;
+  detected?: Map<string, number>;
+  detectedOnly?: boolean;
+  label?: string;
   selected: string | null;
   select: (domain: string | null) => void;
 }
 
-export function DomainFilters({ domains, detected, detectedOnly, selected, select }: DomainProps) {
+export function DomainFilters({ domains, detected, detectedOnly, selected, select, label }: DomainProps) {
   const [expanded, setExpanded] = useState(false);
   if (!domains.length && !selected) return null;
   const visible = expanded ? domains : domains.slice(0, 5);
   const showSelected = selected && !visible.some(item => item.domain === selected);
   return (
-    <div className="domain-filters" role="group" aria-label="Filtrar por dominio">
+    <div className="domain-filters" role="group" aria-label={label ?? 'Filtrar por dominio'}>
       <button type="button" aria-pressed={!selected} onClick={() => select(null)}>Todos</button>
       {showSelected && (
         <button type="button" aria-pressed onClick={() => select(null)}>{selected}<Close /></button>
       )}
       {visible.map(({domain, count}) => (
         <button type="button" key={domain} aria-pressed={selected === domain}
-          title={detectedOnly ? `${detected.get(domain)} caídos de ${count}` : domain}
+          title={detectedOnly ? `${detected?.get(domain)} caídos de ${count}` : domain}
           onClick={() => select(domain === selected ? null : domain)}>
-          <span className="ellipsis">{domain}</span><span>{detectedOnly ? detected.get(domain) : count}</span>
+          <span className="ellipsis">{domain}</span><span>{detectedOnly ? detected?.get(domain) : count}</span>
         </button>
       ))}
       {domains.length > 5 && (

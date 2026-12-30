@@ -1,3 +1,5 @@
+import type { LibraryFilters } from './bookmark';
+
 export interface DeadUrlScanResult {
   url: string;
   checkedAt: string;
@@ -7,6 +9,7 @@ export interface DeadUrlScanScope {
   folderId: string;
   searchQuery: string;
   domain: string | null;
+  filters?: LibraryFilters;
 }
 
 export interface DeadUrlScanState {
