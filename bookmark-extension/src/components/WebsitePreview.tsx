@@ -1,13 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  Alert,
-  Box,
-  Button,
-  CircularProgress,
-  Typography,
-} from '@mui/material';
+import { Button, CircularProgress } from '@mui/material';
 import Language from '@mui/icons-material/Language';
-import OpenInNew from '@mui/icons-material/OpenInNew';
+import ImageOutlined from '@mui/icons-material/ImageOutlined';
 import { fetchVideoPageMetadata } from '../utils/media/pageMetadataUtils';
 
 interface WebsitePreviewProps {
@@ -25,6 +19,7 @@ interface PreviewState {
 }
 
 const ALL_HTTP_ORIGINS = ['https://*/*', 'http://*/*'];
+const previewPermissions = new EventTarget();
 
 const initialState: PreviewState = {
   status: 'loading',
@@ -39,6 +34,14 @@ const WebsitePreview: React.FC<WebsitePreviewProps> = ({ url, title, faviconUrl,
   const container = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [permissionVersion, setPermissionVersion] = useState(0);
+  const [iconFailed, setIconFailed] = useState(false);
+
+  useEffect(() => {
+    if (preview.status !== 'permission-required') return;
+    const refresh = () => setPermissionVersion(version => version + 1);
+    previewPermissions.addEventListener('granted', refresh);
+    return () => previewPermissions.removeEventListener('granted', refresh);
+  }, [preview.status]);
 
   useEffect(() => {
     const element = container.current;
@@ -106,6 +109,7 @@ const WebsitePreview: React.FC<WebsitePreviewProps> = ({ url, title, faviconUrl,
         return;
       }
       setPermissionVersion(version => version + 1);
+      previewPermissions.dispatchEvent(new Event('granted'));
     } catch (error) {
       setPreview({
         ...initialState,
@@ -115,78 +119,36 @@ const WebsitePreview: React.FC<WebsitePreviewProps> = ({ url, title, faviconUrl,
     }
   };
 
+  const host = new URL(url).hostname.replace(/^www\./, '');
+  const tone = Array.from(host).reduce((sum, char) => sum + char.charCodeAt(0), 0) % 5;
   return (
-    <Box
-      ref={container}
-      sx={{
-        position: 'relative',
-        width: '100%',
-        aspectRatio: '12 / 7',
-        overflow: 'hidden',
-        borderRadius: 1,
-        backgroundColor: '#f1f2f6',
-      }}
-    >
+    <div ref={container} className={`media-frame website-preview tone-${tone}`}>
       {preview.imageUrl ? (
-        <Box
-          component="a"
-          href={url}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={onOpen}
-          aria-label={`Abrir ${preview.pageTitle || title} en una pestaña nueva`}
-          sx={{ display: 'block', width: '100%', height: '100%', cursor: 'pointer' }}
-        >
-          <Box
-            component="img"
-            src={preview.imageUrl}
-            alt={preview.pageTitle || title}
-            onError={() => setPreview((current) => ({ ...current, imageUrl: null }))}
-            sx={{ width: '100%', height: '100%', display: 'block', objectFit: 'cover' }}
-          />
-        </Box>
+        <a href={url} target="_blank" rel="noopener noreferrer" onClick={onOpen}>
+          <img src={preview.imageUrl} alt={preview.pageTitle || title}
+            onError={() => setPreview(current => ({ ...current, imageUrl: null }))} />
+        </a>
       ) : (
-        <Box
-          sx={{
-            width: '100%',
-            height: '100%',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 1,
-            p: 2,
-            textAlign: 'center',
-            color: 'text.secondary',
-          }}
-        >
-          {faviconUrl ? (
-            <Box component="img" src={faviconUrl} alt="" sx={{ width: 28, height: 28, objectFit: 'contain' }} />
-          ) : (
-            <Language />
-          )}
-          <Typography variant="body2" sx={{ fontWeight: 700, color: 'text.primary' }}>
-            {preview.pageTitle || title}
-          </Typography>
-          {preview.status === 'loading' && <CircularProgress size={18} />}
+        <div className="preview-fallback">
+          <a className="site-symbol" href={url} target="_blank" rel="noopener noreferrer"
+            onClick={onOpen} aria-label={`Abrir ${title}`} title={preview.pageTitle || title}>
+            {faviconUrl && !iconFailed
+              ? <img src={faviconUrl} width="30" height="30" alt="" onError={() => setIconFailed(true)} />
+              : host.charAt(0).toUpperCase() || <Language />}
+          </a>
+          <strong className="ellipsis">{host}</strong>
+          {preview.status === 'loading' && <CircularProgress size={15} />}
           {preview.status === 'permission-required' && (
-            <Button size="small" variant="outlined" startIcon={<OpenInNew />} onClick={() => void handleAuthorize()}>
+            <Button size="small" onClick={handleAuthorize} startIcon={<ImageOutlined />}
+              title="Permitir vistas previas en todos los sitios">
               Permitir vistas previas en todos los sitios
             </Button>
           )}
-          {preview.status === 'error' && (
-            <Alert severity="info" sx={{ py: 0 }}>
-              {preview.error || 'El sitio no comparte una imagen de vista previa.'}
-            </Alert>
-          )}
-          {preview.status === 'ready' && !preview.imageUrl && (
-            <Typography variant="caption">
-              No se encontró una imagen de vista previa en la página.
-            </Typography>
-          )}
-        </Box>
+          {preview.error && <span className="ellipsis" title={preview.error}>{preview.error}</span>}
+          {preview.status === 'ready' && <span>Sin imagen de vista previa</span>}
+        </div>
       )}
-    </Box>
+    </div>
   );
 };
 

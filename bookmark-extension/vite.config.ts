@@ -38,11 +38,13 @@ function copyExtensionFiles() {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [react(), copyExtensionFiles()],
   base: './',
   build: {
     outDir: 'dist',
+    sourcemap: mode === 'debug',
+    minify: mode === 'debug' ? false : 'esbuild',
     rollupOptions: {
       input: {
         popup: 'index.html',
@@ -86,4 +88,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

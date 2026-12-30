@@ -168,35 +168,16 @@ const ThumbnailRulesView: React.FC<ThumbnailRulesViewProps> = ({
 
   return (
     <Box>
-      <Box sx={{ mb: 2.5, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 2 }}>
-        <Box>
-          <Typography variant="overline" sx={{ color: 'primary.main', fontWeight: 800, letterSpacing: '0.12em' }}>
-            Configuración
-          </Typography>
-          <Typography variant="h4" sx={{ fontWeight: 800, letterSpacing: '-0.04em', lineHeight: 1.1 }}>
-            ABC de miniaturas
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.8 }}>
-            Agrega o edita reglas por dominio. Los cambios se guardan en esta extensión.
-          </Typography>
-        </Box>
+      <div className="library-heading">
+        <h1>Reglas de miniaturas</h1>
         <Button variant="contained" startIcon={<Add />} onClick={openNewRule} disabled={saving}>
           Nueva regla
         </Button>
-      </Box>
-
+      </div>
       {storageError && <Alert severity="error" sx={{ mb: 2 }}>{storageError}</Alert>}
       {errorMessage && !dialogOpen && <Alert severity="error" sx={{ mb: 2 }}>{errorMessage}</Alert>}
 
-      <Paper
-        sx={{
-          p: 1.5,
-          mb: 2,
-          borderRadius: 3,
-          border: '1px solid #e8e8ef',
-          boxShadow: '0 6px 24px rgba(24,24,27,0.04)',
-        }}
-      >
+      <Box sx={{ mb: 2.5 }}>
         <TextField
           fullWidth
           size="small"
@@ -210,18 +191,18 @@ const ThumbnailRulesView: React.FC<ThumbnailRulesViewProps> = ({
               </InputAdornment>
             ),
           }}
-          sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2.5, backgroundColor: '#fafafa' } }}
+          inputProps={{ 'aria-label': 'Buscar reglas de miniaturas' }}
         />
-      </Paper>
+      </Box>
 
       <Grid container spacing={1.5}>
         {visibleRules.map((rule) => (
           <Grid item xs={12} md={6} key={rule.id}>
             <Card sx={{ height: '100%', borderRadius: 3 }}>
               <CardContent sx={{ p: 2.25 }}>
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1, mb: 1.25 }}>
+                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 1, mb: 1.25 }}>
                   <Box sx={{ minWidth: 0 }}>
-                    <Typography variant="h6" sx={{ fontSize: '1.05rem', fontWeight: 750 }}>
+                    <Typography variant="h6" sx={{ fontSize: '1.05rem', fontWeight: 680, overflowWrap: 'anywhere' }}>
                       {rule.name}
                     </Typography>
                     <Typography variant="body2" color="text.secondary">
@@ -231,12 +212,12 @@ const ThumbnailRulesView: React.FC<ThumbnailRulesViewProps> = ({
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                     <Chip size="small" label={rule.type === 'image' ? 'Imagen' : 'Embed'} color={rule.type === 'image' ? 'secondary' : 'primary'} variant="outlined" />
                     <Tooltip title="Editar regla">
-                      <IconButton size="small" onClick={() => openEditRule(rule)} disabled={saving}>
+                      <IconButton size="small" aria-label={`Editar ${rule.name}`} onClick={() => openEditRule(rule)} disabled={saving}>
                         <Edit fontSize="small" />
                       </IconButton>
                     </Tooltip>
                     <Tooltip title="Eliminar regla">
-                      <IconButton size="small" color="error" onClick={() => void handleDelete(rule.id)} disabled={saving}>
+                      <IconButton size="small" color="error" aria-label={`Eliminar ${rule.name}`} onClick={() => void handleDelete(rule.id)} disabled={saving}>
                         <Delete fontSize="small" />
                       </IconButton>
                     </Tooltip>
@@ -250,7 +231,7 @@ const ThumbnailRulesView: React.FC<ThumbnailRulesViewProps> = ({
                   sx={{
                     p: 1,
                     borderRadius: 1.5,
-                    backgroundColor: '#f6f7fb',
+                    backgroundColor: 'background.default',
                     color: 'text.secondary',
                     overflowWrap: 'anywhere',
                     fontFamily: 'monospace',
@@ -268,7 +249,7 @@ const ThumbnailRulesView: React.FC<ThumbnailRulesViewProps> = ({
                       sx={{
                         p: 1,
                         borderRadius: 1.5,
-                        backgroundColor: '#f6f7fb',
+                        backgroundColor: 'background.default',
                         color: 'text.secondary',
                         overflowWrap: 'anywhere',
                         fontFamily: 'monospace',
@@ -284,7 +265,7 @@ const ThumbnailRulesView: React.FC<ThumbnailRulesViewProps> = ({
         ))}
         {visibleRules.length === 0 && (
           <Grid item xs={12}>
-            <Paper sx={{ p: 4, textAlign: 'center', borderRadius: 3, border: '1px solid #e8e8ef' }}>
+            <Paper sx={{ p: 4, textAlign: 'center', borderRadius: 3, border: 1, borderColor: 'divider' }}>
               <Typography color="text.secondary">
                 {rules.length ? 'No hay reglas que coincidan con la búsqueda.' : 'Todavía no hay reglas. Agrega la primera.'}
               </Typography>
@@ -293,7 +274,7 @@ const ThumbnailRulesView: React.FC<ThumbnailRulesViewProps> = ({
         )}
       </Grid>
 
-      <Paper sx={{ mt: 2, p: 2, borderRadius: 3, border: '1px solid #e8e8ef' }}>
+      <Paper sx={{ mt: 2, p: 2, borderRadius: 3, border: 1, borderColor: 'divider' }}>
         <Typography variant="subtitle2" sx={{ fontWeight: 750, mb: 0.5 }}>
           Cómo se aplican las reglas
         </Typography>

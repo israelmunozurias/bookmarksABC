@@ -32,21 +32,21 @@ const BookmarkPagination: React.FC<BookmarkPaginationProps> = ({
         flexWrap: 'wrap',
         gap: 1.5,
         mt: placement === 'top' ? 0 : 3,
-        mb: placement === 'top' ? 2 : 0,
+        minWidth: 0,
       }}
     >
-      <Typography variant="body2" color="text.secondary">
-        Mostrando {firstItem}–{lastItem} de {totalItems}
+      <Typography variant="body2" color="text.secondary" sx={{ display: { xs: 'none', sm: 'block' } }}>
+        {firstItem}–{lastItem} de {totalItems}
       </Typography>
       <Pagination
         count={totalPages}
         page={page}
         onChange={(_, nextPage) => onPageChange(nextPage)}
         color="primary"
-        showFirstButton
-        showLastButton
-        siblingCount={10}
-        boundaryCount={2}
+        size="small"
+        shape="rounded"
+        siblingCount={1}
+        boundaryCount={1}
         aria-label="Paginación de favoritos"
         getItemAriaLabel={(type, item) => {
           switch (type) {

@@ -140,18 +140,11 @@ function resolveRuleTemplate(template: string, variables: Record<string, string>
   return unresolved ? null : destination;
 }
 
-export function isDirectVideo(url: string): boolean {
-  try {
-    return /\.(mp4|webm|ogg)$/i.test(new URL(url).pathname);
-  } catch {
-    return false;
-  }
-}
+const isVideoPath = (path: string) => /\.(mp4|webm|ogg)$/i.test(path);
 
 export function getThumbnailData(
   url: string,
   rules: ThumbnailRule[] = DEFAULT_THUMBNAIL_RULES,
-  _iframeDomains: string[] = [],
 ): ThumbnailData {
   let urlObj: URL;
   try {
@@ -178,7 +171,7 @@ export function getThumbnailData(
       if (targetUrl.protocol !== "http:" && targetUrl.protocol !== "https:") {
         return { type: "none", url, embedUrl: null, imageUrl: null, matchedRule: false, iframeAllowed: false };
       }
-      const needsIframe = rule.type === "embed" && !isDirectVideo(targetUrl.href);
+      const needsIframe = rule.type === "embed" && !isVideoPath(targetUrl.pathname);
       return {
         type: rule.type,
         url,
@@ -191,7 +184,7 @@ export function getThumbnailData(
       return { type: "none", url, embedUrl: null, imageUrl: null, matchedRule: false, iframeAllowed: false };
     }
   }
-  if (isDirectVideo(url)) {
+  if (isVideoPath(urlObj.pathname)) {
     return { type: "embed", url, embedUrl: url, imageUrl: null, matchedRule: false, iframeAllowed: false };
   }
   return { type: "page", url, embedUrl: null, imageUrl: null, matchedRule: false, iframeAllowed: false };

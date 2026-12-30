@@ -1,0 +1,301 @@
+@import './bookmarks.css';
+
+.app-shell {
+  --rail: 246px;
+  --gutter: clamp(24px, 3vw, 56px);
+  display: grid;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  min-height: 100vh;
+}
+.workspace { min-width: 0; }
+.ellipsis { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.library) button:where(:not(.MuiButtonBase-root)) {
+  font: inherit;
+  text-align: left;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+}
+
+/* Library navigation */
+.sidebar {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  width: var(--rail, 258px);
+  background: white;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  padding-inline: 16px;
+  font-size: 14px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 80px;
+  padding: 0 8px;
+  font-size: 20px;
+  font-weight: 740;
+  letter-spacing: -0.8px;
+  white-space: nowrap;
+}
+.brand strong { color: var(--accent); font-weight: 750; }
+.brand > svg { flex: none; }
+.brand button { margin-left: auto; }
+.sidebar-nav { display: grid; gap: 4px; padding-block: 18px 22px; border-bottom: 1px solid var(--line); }
+.sidebar .nav-item {
+  justify-content: flex-start;
+  width: 100%;
+  text-align: left;
+  gap: 11px;
+  min-height: 42px;
+  padding: 8px 12px;
+  min-width: 0;
+  border-radius: 10px;
+  font-weight: 540;
+  color: #46536a;
+}
+.nav-item > svg { width: 20px; height: 20px; color: #758197; flex: none; }
+.sidebar .nav-item:hover { background-color: #f5f6fa; }
+.sidebar .nav-item[aria-current=true] { background: #efedff; color: var(--accent); font-weight: 650; }
+.nav-item[aria-current=true] > svg { color: inherit; }
+.nav-count {
+  margin-left: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #727d91;
+}
+.sidebar-nav .nav-count { padding: 1px 7px; border-radius: 8px; background: #f0f2f7; }
+.sidebar-heading {
+  margin: 25px 12px 10px;
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 1.4px;
+}
+.folder-tree { overflow: auto; scrollbar-width: thin; padding-bottom: 12px; }
+.folder-tree .nav-item { font-size: 13px; min-height: 37px; font-weight: 500; }
+.folder-tree .nav-item svg { width: 18px; height: 18px; }
+.tree-row { display: flex; align-items: center; margin: 2px 0; }
+.tree-row > .MuiIconButton-root, .tree-spacer { width: 21px; flex: none; }
+.tree-row .nav-item { padding-left: 5px; gap: 8px; }
+.sidebar-footer { margin-top: auto; padding-block: 16px; border-top: 1px solid var(--line); }
+
+/* Search and commands */
+.app-bar {
+  background: white;
+  border-bottom: 1px solid var(--line);
+  padding: 16px var(--gutter);
+  display: flex;
+  align-items: center;
+  min-height: 80px;
+  gap: 12px;
+}
+.app-bar .mobile-menu { display: none; }
+.section-name { font-weight: 600; }
+.library-tools:not([hidden]), .toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.library-tools { flex: 1; min-width: 0; max-width: 1680px; margin-inline: auto; }
+.toolbar-actions { flex: none; margin-left: auto; }
+.app-bar .search { flex: 1; max-width: 620px; min-width: 150px; }
+.search .MuiOutlinedInput-root {
+  background: #f6f7fa;
+  border-radius: 12px;
+  height: 44px;
+  color: var(--ink);
+}
+.search .MuiOutlinedInput-root.Mui-focused { background: white; box-shadow: 0 0 0 3px #5846dd10; }
+.search .MuiOutlinedInput-root:not(:hover, .Mui-focused) fieldset { border-color: #eceef4; }
+.search input::placeholder { color: var(--muted); opacity: 1; }
+.search kbd {
+  color: #7a8394;
+  background: white;
+  border: 1px solid var(--line);
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 13px;
+}
+.app-bar .tool-button { color: var(--muted); font-size: 13px; }
+.toolbar-actions .MuiButton-contained { min-height: 42px; font-size: 13px; }
+.scan-count { background: #ffffff26; border-radius: 6px; margin-left: 9px; padding: 0 6px; font-size: 12px; }
+
+/* Library contents */
+.library { max-width: calc(1680px + 2 * var(--gutter)); margin: auto; padding: 28px var(--gutter) 60px; }
+.library > .MuiAlert-root { margin: 14px 0; }
+.library .folder-path { font-size: 13px; color: var(--muted); }
+.folder-path li { min-width: 0; overflow-wrap: anywhere; }
+.folder-path button:hover { text-decoration: underline; }
+.folder-path svg { font-size: 16px; color: #97a1b4; }
+.library-heading, .results-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.library-heading { margin: 8px 0 20px; }
+.library h1 { margin: 0; font-size: clamp(26px, 2.4vw, 34px); letter-spacing: -0.045em; line-height: 1.25; overflow-wrap: anywhere; }
+.library h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 17px;
+  font-weight: 680;
+  margin: 0;
+  letter-spacing: -0.35px;
+}
+.library h2 > span {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 1px 7px;
+  color: #59647b;
+  background: #e9ecf4;
+  border-radius: 7px;
+  font-variant-numeric: tabular-nums;
+}
+.library > section { margin-top: 28px; }
+.view-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.view-controls .MuiOutlinedInput-root { font-size: 13px; font-weight: 550; color: #48546a; height: 36px; }
+.view-controls .MuiToggleButtonGroup-root {
+  padding: 3px;
+  border-radius: 10px;
+  background: #e9ecf4;
+  gap: 3px;
+}
+.view-controls .MuiToggleButton-root { width: 33px; height: 30px; border: none; border-radius: 8px !important; color: var(--muted); }
+.view-controls .MuiToggleButton-root.Mui-selected { background: white; color: var(--accent); box-shadow: 0 1px 4px #25305218; }
+.view-controls .MuiToggleButton-root svg { font-size: 18px; }
+.domain-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.library .domain-filters button:not(.MuiButtonBase-root) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: min(210px, 100%);
+  background: white;
+  font-size: 12.5px;
+  font-weight: 540;
+  color: #48546a;
+  padding: 6px 12px;
+  border-radius: 24px;
+  border: 1px solid var(--line);
+}
+.domain-filters button > span + span { opacity: 0.8; font-size: 11px; }
+.library .domain-filters button[aria-pressed=true] { background: var(--ink); color: white; border-color: var(--ink); }
+.library .domain-filters button:hover { border-color: #9c91e9; }
+.library .domain-filters button.more-domains { border-color: transparent; background: transparent; color: var(--accent); }
+.domain-filters button svg { font-size: 16px; }
+.domain-filters button[aria-expanded=true] svg { transform: rotate(180deg); }
+.library .scan-panel {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-block: 14px 18px;
+  gap: 8px;
+  border-radius: 14px;
+  border: 1px solid #dcd9fa;
+  background: #f1f0ff;
+  padding: 12px 16px;
+}
+.scan-detail, .scan-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--muted); }
+.scan-detail strong { color: #4837af; }
+.scan-panel .MuiLinearProgress-root { flex: 1 0 100%; border-radius: 10px; height: 5px; }
+.empty-state {
+  min-height: 220px;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 12px;
+  color: var(--muted);
+}
+.empty-state > svg { color: #9f98db; font-size: 42px; }
+.folder-grid, .bookmark-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 225px), 1fr));
+  gap: 14px;
+  margin-top: 14px;
+}
+.folder-grid .folder-card {
+  background: white;
+  display: flex;
+  min-width: 0;
+  justify-content: flex-start;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  gap: 13px;
+  padding: 15px;
+  box-shadow: 0 2px 3px #1a245004;
+}
+.folder-info { min-width: 0; flex: 1; }
+.folder-info strong { font-weight: 630; font-size: 14px; }
+.folder-info small { color: var(--muted); font-size: 12px; }
+.folder-card .MuiSvgIcon-root { color: #a3acc0; font-size: 18px; }
+.folder-card, .bookmark-card { transition: box-shadow .18s, border-color .18s; }
+.folder-grid .folder-card:hover, .bookmark-card:hover, .bookmark-card:focus-within {
+  border-color: #c2bdf6;
+  box-shadow: 0 5px 18px #30246d0d;
+}
+.bookmark-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 286px), 1fr)); gap: 20px; }
+.bookmark-list { display: grid; gap: 14px; margin-top: 14px; }
+
+@media (max-width: 1130px) {
+  .app-shell { --rail: 228px; --gutter: 22px; }
+  .sidebar { padding-inline: 11px; }
+  .sidebar .nav-item { padding-inline: 8px; gap: 8px; }
+  .tree-row .nav-item { padding-left: 4px; }
+  .brand { font-size: 18px; }
+  .toolbar-actions { gap: 5px; }
+  .toolbar-actions .MuiButton-root { font-size: 12px; }
+}
+@media (max-width: 899px) {
+  .app-shell { display: block; }
+  .app-bar .mobile-menu { display: inline-flex; }
+  .app-bar[data-rules=true] { align-items: center; }
+  .app-bar { min-height: 68px; padding-block: 12px; gap: 6px; }
+}
+@media (max-width: 760px) {
+  .app-shell { --gutter: 16px; }
+  .library { padding-top: 20px; }
+  .app-bar { align-items: flex-start; }
+  .library-tools:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .app-bar .search { width: 100%; max-width: none; }
+  .toolbar-actions { margin-left: -46px; justify-content: space-between; }
+  .toolbar-actions .MuiButton-root { min-width: 0; }
+  .toolbar-actions .MuiButton-contained { padding-inline: 10px; }
+  .toolbar-actions .MuiButton-startIcon { margin-right: 4px; }
+  .scan-count { margin-left: 5px; }
+  .view-controls { gap: 5px; }
+  .view-controls .MuiSelect-select { padding-left: 8px; padding-right: 27px !important; }
+  .view-controls .MuiOutlinedInput-root { font-size: 12px; }
+  .library > section { margin-top: 22px; }
+  .bookmark-grid { gap: 14px; }
+}
+@media (max-width: 420px) {
+  .toolbar-actions { gap: 0; flex-wrap: wrap; }
+  .toolbar-actions .tool-button .MuiButton-startIcon, .view-controls .MuiInputBase-root > svg:first-child { display: none; }
+  .toolbar-actions .tool-button { padding-inline: 4px; }
+  .view-controls .MuiToggleButton-root { width: 28px; }
+  .view-controls .MuiOutlinedInput-root { flex: 1; }
+  .view-controls { width: 100%; flex-wrap: nowrap; }
+  .domain-filters { gap: 6px; }
+  .library .domain-filters button:not(.MuiButtonBase-root) { padding-inline: 9px; }
+  .folder-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  .folder-grid .folder-card { gap: 8px; padding: 10px; }
+  .folder-card svg { width: 28px; }
+  .folder-card .MuiSvgIcon-root { display: none; }
+  .folder-info strong { font-size: 13px; }
+  .results-heading .MuiPaginationItem-root { margin-inline: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .folder-card, .bookmark-card { transition: none; }
+}

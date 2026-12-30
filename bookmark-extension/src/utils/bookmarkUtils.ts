@@ -93,7 +93,7 @@ export const getAllFolders = (
     if (node.url || !node.children) continue;
     const folder: FolderNode = {
       id: node.id,
-      title: node.title || "Sin nombre",
+      title: node.title || (node.parentId ? "Sin nombre" : "Todos los favoritos"),
       parentId: node.parentId ?? null,
       bookmarkCount: 0,
     };

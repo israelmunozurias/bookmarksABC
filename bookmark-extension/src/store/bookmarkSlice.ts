@@ -131,8 +131,11 @@ const DEFAULT_CATEGORIES: Category[] = [
 /** Load the bookmark tree and all bookmark metadata once for folder filtering. */
 export const fetchTreeAndBookmarks = createAsyncThunk(
   "bookmarks/fetchTreeAndBookmarks",
-  async (_, { rejectWithValue }) => {
+  async (_, { rejectWithValue, getState }) => {
     try {
+      if (typeof chrome === "undefined" || !chrome.bookmarks?.getTree) {
+        throw new Error("Abre Bookmark ABC desde la extensión de Chrome para ver tus favoritos.");
+      }
       const [tree, storedBookmarks] = await Promise.all([
         chrome.bookmarks.getTree(), loadBookmarks(),
       ]);
@@ -148,20 +151,15 @@ export const fetchTreeAndBookmarks = createAsyncThunk(
       // Merge stored metadata
       const merged = mergeStoredMetadata(bookmarks, storedBookmarks, deadFolderIds);
 
-      // Build initial breadcrumbs
-      const breadcrumbs = bookmarksBar
-        ? [
-            {
-              id: bookmarksBar.id,
-              title: bookmarksBar.title || "Barra de favoritos",
-            },
-          ]
-        : [];
+      const { currentFolderId } = (getState() as { bookmarks: BookmarkState }).bookmarks;
+      const folderId = folders.some(folder => folder.id === currentFolderId) ? currentFolderId : rootId;
+      const breadcrumbs = buildFolderBreadcrumbs(folderId, folders).map(({ id, title }) => ({ id, title }));
 
       return {
         folders,
         bookmarks: merged,
         rootId,
+        folderId,
         breadcrumbs,
       };
     } catch (error) {
@@ -421,7 +419,7 @@ const bookmarkSlice = createSlice({
         state.loading = false;
         state.folders = action.payload.folders;
         state.bookmarks = action.payload.bookmarks;
-        state.currentFolderId = action.payload.rootId;
+        state.currentFolderId = action.payload.folderId;
         state.rootFolderId = action.payload.rootId;
         state.breadcrumbs = action.payload.breadcrumbs;
       })
