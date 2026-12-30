@@ -24,20 +24,16 @@ export const truncateUrl = (url: string, maxLength: number = 60): string => {
   return url.substring(0, maxLength) + "...";
 };
 
-export const getFaviconUrl = (url: string): string => {
+const getUrlDetails = (url: string) => {
   try {
-    const urlObj = new URL(url);
-    return `https://www.google.com/s2/favicons?domain=${urlObj.hostname}&sz=32`;
+    const { protocol, origin, hostname } = new URL(url);
+    return {
+      domain: hostname.replace(/^www\./i, "") || null,
+      httpOrigin: protocol === "http:" || protocol === "https:" ? origin : null,
+      faviconUrl: hostname ? `https://www.google.com/s2/favicons?domain=${hostname}&sz=32` : "",
+    };
   } catch {
-    return "";
-  }
-};
-
-export const getBookmarkDomain = (url: string): string | null => {
-  try {
-    return new URL(url).hostname.replace(/^www\./i, "");
-  } catch {
-    return null;
+    return { domain: null, httpOrigin: null, faviconUrl: "" };
   }
 };
 
@@ -69,7 +65,7 @@ const toBookmark = (
   folderName,
   dateAdded: toIsoDate(node.dateAdded),
   isViewed: false,
-  faviconUrl: getFaviconUrl(node.url || ""),
+  ...getUrlDetails(node.url || ""),
   categories: [],
   favoriteType: detectFavoriteType(node.url || ""),
   isDead: false,
@@ -84,64 +80,37 @@ const pushInReverse = <T>(stack: T[], items: readonly T[] | undefined): void => 
   }
 };
 
-const getBookmarkCounts = (
-  nodes: chrome.bookmarks.BookmarkTreeNode[],
-): Map<string, number> => {
-  const counts = new Map<string, number>();
-  const stack: { node: chrome.bookmarks.BookmarkTreeNode; expanded: boolean }[] = [];
-  for (let index = nodes.length - 1; index >= 0; index -= 1) {
-    stack.push({ node: nodes[index], expanded: false });
-  }
-
-  while (stack.length > 0) {
-    const entry = stack.pop();
-    if (!entry) continue;
-    const { node, expanded } = entry;
-    if (node.url) {
-      continue;
-    } else if (expanded) {
-      counts.set(
-        node.id,
-        (node.children ?? []).reduce(
-          (total, child) =>
-            total + (child.url ? 1 : (counts.get(child.id) ?? 0)),
-          0,
-        ),
-      );
-    } else {
-      stack.push({ node, expanded: true });
-      if (node.children) {
-        for (let index = node.children.length - 1; index >= 0; index -= 1) {
-          stack.push({ node: node.children[index], expanded: false });
-        }
-      }
-    }
-  }
-  return counts;
-};
-
-/** Get all folder nodes at root level for navigation sidebar */
+/** Parents come first, so subtree counts can be accumulated in reverse order. */
 export const getAllFolders = (
   nodes: chrome.bookmarks.BookmarkTreeNode[],
 ): FolderNode[] => {
-  const result: FolderNode[] = [];
-  const bookmarkCounts = getBookmarkCounts(nodes);
+  const folders: FolderNode[] = [];
+  const byId = new Map<string, FolderNode>();
   const stack: chrome.bookmarks.BookmarkTreeNode[] = [];
   pushInReverse(stack, nodes);
-  while (stack.length > 0) {
-    const node = stack.pop();
-    if (!node) continue;
-    if (!node.url && node.children) {
-      result.push({
-        id: node.id,
-        title: node.title || "Sin nombre",
-        parentId: node.parentId || null,
-        bookmarkCount: bookmarkCounts.get(node.id) ?? 0,
-      });
-      pushInReverse(stack, node.children);
+  while (stack.length) {
+    const node = stack.pop()!;
+    if (node.url || !node.children) continue;
+    const folder: FolderNode = {
+      id: node.id,
+      title: node.title || "Sin nombre",
+      parentId: node.parentId ?? null,
+      bookmarkCount: 0,
+    };
+    folders.push(folder);
+    byId.set(folder.id, folder);
+    for (let i = node.children.length - 1; i >= 0; i--) {
+      const child = node.children[i];
+      if (child.url) folder.bookmarkCount++;
+      else stack.push(child);
     }
   }
-  return result;
+  for (let i = folders.length - 1; i >= 0; i--) {
+    const folder = folders[i];
+    const parent = folder.parentId && byId.get(folder.parentId);
+    if (parent) parent.bookmarkCount += folder.bookmarkCount;
+  }
+  return folders;
 };
 
 /** Get bookmarks from a specific folder only (NOT recursive) */

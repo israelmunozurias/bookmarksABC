@@ -8,6 +8,8 @@ export interface Bookmark {
   dateAdded: string;
   isViewed: boolean;
   faviconUrl: string;
+  domain: string | null;
+  httpOrigin: string | null;
   categories: string[];
   favoriteType: "manual" | "auto";
   isDead: boolean;

@@ -22,7 +22,11 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import { Add, Close, Delete, Edit, Search } from '@mui/icons-material';
+import Add from '@mui/icons-material/Add';
+import Close from '@mui/icons-material/Close';
+import Delete from '@mui/icons-material/Delete';
+import Edit from '@mui/icons-material/Edit';
+import Search from '@mui/icons-material/Search';
 import { DEFAULT_THUMBNAIL_RULES, validateThumbnailRule } from '../utils/media/thumbnailRuleUtils';
 import type { ThumbnailRule } from '../utils/media/thumbnailRuleUtils';
 

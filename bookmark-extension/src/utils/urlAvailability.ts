@@ -1,10 +1,9 @@
-export type UrlAvailability = 'available' | 'unavailable' | 'unknown';
-export type UrlAvailabilityMethod = 'GET' | 'HEAD';
+import { readResponsePrefix } from './responseBody';
 
-export interface UrlAvailabilityCheck {
-  availability: UrlAvailability;
-  method: UrlAvailabilityMethod | null;
-}
+export type UrlAvailability = 'available' | 'unavailable' | 'unknown';
+
+const REQUEST_TIMEOUT_MS = 5_000;
+const HTML_LIMIT = 256 * 1024;
 
 export const runWithConcurrency = async <T>(
   items: T[],
@@ -25,203 +24,84 @@ export const runWithConcurrency = async <T>(
   );
 };
 
-const requestStatus = async (
-  url: string,
-  method: 'HEAD' | 'GET',
-): Promise<number | null> => {
-  const controller = new AbortController();
-  const timeout = globalThis.setTimeout(() => controller.abort(), 8000);
-  try {
-    const response = await fetch(url, {
-      method,
-      headers: method === 'GET' ? { Range: 'bytes=0-0' } : undefined,
-      credentials: 'omit',
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-    return response.type === 'opaque' ? null : response.status;
-  } finally {
-    globalThis.clearTimeout(timeout);
-    controller.abort();
-  }
-};
-
-const classifyStatus = (status: number | null): UrlAvailability => {
-  if (status === null || [401, 403, 429, 405, 501].includes(status)) {
-    return 'unknown';
-  }
-  return status >= 200 && status < 400 ? 'available' : 'unavailable';
-};
-
 const SOFT_404_PATTERN =
-  /\b(?:not found|not available|does not exist|doesn't exist|no longer available|has been deleted|has been removed|was deleted|was removed|is unavailable)\b/i;
+  /\b(?:not found|not available|does not exist|doesn't exist|no longer available|has been deleted|has been removed|was deleted|was removed|is unavailable|p[aá]gina no encontrada|ya no est[aá] disponible|ha sido eliminad[oa])\b/i;
 
 const isSoft404Page = (html: string): boolean => {
   const source = html
-    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<!--[\s\S]*?-->/g, ' ');
-  const signals: string[] = [];
-  const headingPattern = /<(title|h1|h2)\b[^>]*>([\s\S]*?)<\/\1>/gi;
-  for (const match of source.matchAll(headingPattern)) {
-    signals.push(match[2]);
-  }
-  const errorRegionPattern =
-    /<[a-z][\w-]*\b[^>]*(?:id|class)\s*=\s*["'][^"']*(?:error|not.?found|deleted|removed|unavailable)[^"']*["'][^>]*>([\s\S]{0,4096}?)/gi;
-  for (const match of source.matchAll(errorRegionPattern)) {
-    signals.push(match[1]);
-  }
-  const normalizedText = signals
-    .join(' ')
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi, ' ')
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ');
+  const matches = (text: string) => SOFT_404_PATTERN.test(text
     .replace(/<[^>]*>/g, ' ')
     .replace(/&nbsp;|&#160;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/\s+/g, ' ');
-  return SOFT_404_PATTERN.test(normalizedText);
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/\s+/g, ' '));
+
+  for (const match of source.matchAll(/<(title|h1|h2)\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
+    if (matches(match[2])) return true;
+  }
+  // Bound each error message to its own element. Never match unrelated text later on.
+  const errorRegion = /<([a-z][\w-]*)\b[^>]*\s(?:id|class)\s*=\s*["'][^"']*(?:error|not.?found|deleted|removed|unavailable)[^"']*["'][^>]*>([\s\S]{0,4096}?)<\/\1>/gi;
+  for (const match of source.matchAll(errorRegion)) {
+    if (matches(match[2])) return true;
+  }
+  return false;
 };
 
-const readResponsePrefix = async (
-  response: Response,
-  maxBytes = 256 * 1024,
-): Promise<string> => {
-  if (!response.body) return response.text();
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let bytesRead = 0;
-  try {
-    while (bytesRead < maxBytes) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      const remaining = maxBytes - bytesRead;
-      const chunk = value.length > remaining ? value.slice(0, remaining) : value;
-      chunks.push(chunk);
-      bytesRead += chunk.length;
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const prefix = new Uint8Array(bytesRead);
-  let offset = 0;
-  for (const chunk of chunks) {
-    prefix.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return new TextDecoder().decode(prefix);
-};
-
-const checkPageAvailability = async (url: URL): Promise<UrlAvailability> => {
+// One deadline for the whole check, including redirects, body and any fallback.
+async function withDeadline(
+  signal: AbortSignal | undefined,
+  check: (signal: AbortSignal) => Promise<UrlAvailability>,
+): Promise<UrlAvailability> {
+  if (signal?.aborted) return 'unknown';
   const controller = new AbortController();
-  const timeout = globalThis.setTimeout(() => controller.abort(), 8000);
+  const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+  const timeout = globalThis.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetch(url.href, {
-      method: 'GET',
-      credentials: 'omit',
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-    if (response.type === 'opaque') return 'unknown';
-    const status = classifyStatus(response.status);
-    if (status !== 'available') return status;
-
-    const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
-    if (
-      contentType &&
-      !contentType.includes('text/html') &&
-      !contentType.includes('application/xhtml+xml') &&
-      !contentType.includes('text/plain')
-    ) {
-      return 'available';
-    }
-
-    return isSoft404Page(await readResponsePrefix(response))
-      ? 'unavailable'
-      : 'available';
+    return await check(combined);
   } catch {
     return 'unknown';
   } finally {
     globalThis.clearTimeout(timeout);
-    controller.abort();
+    controller.abort(); // Discard unread bytes, including large media files.
   }
-};
+}
 
-export const checkUrlAvailability = async (
+const request = (url: string, signal: AbortSignal, method: 'GET' | 'HEAD') =>
+  fetch(url, { method, credentials: 'omit', cache: 'no-store', signal });
+
+export const checkUrlAvailability = (
   url: string,
-  preferredMethod: UrlAvailabilityMethod = 'GET',
-): Promise<UrlAvailabilityCheck> => {
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(url);
-  } catch {
-    return { availability: 'unavailable', method: null };
+  signal: AbortSignal,
+): Promise<UrlAvailability> => withDeadline(signal, async (deadline) => {
+  // A successful HEAD cannot detect a soft 404. Avoid doubling requests for
+  // timeouts, access restrictions and rate limits.
+  let response = await request(url, deadline, 'GET');
+  if (response.status === 405 || response.status === 501) {
+    void response.body?.cancel().catch(() => {});
+    response = await request(url, deadline, 'HEAD');
+    return response.status === 404 || response.status === 410 ? 'unavailable' : 'unknown';
   }
-  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-    return { availability: 'unknown', method: null };
+  if (response.status === 404 || response.status === 410) return 'unavailable';
+  if (!response.ok) return 'unknown';
+  const type = response.headers.get('content-type')?.toLowerCase() ?? '';
+  if (type && !/text\/html|application\/xhtml\+xml|text\/plain/.test(type)) {
+    return 'available';
   }
+  return isSoft404Page(await readResponsePrefix(response, HTML_LIMIT)) ? 'unavailable' : 'available';
+});
 
-  if (preferredMethod === 'HEAD') {
+export const checkDomainAvailability = (url: string): Promise<UrlAvailability> =>
+  withDeadline(undefined, async (deadline) => {
+    let response: Response | undefined;
     try {
-      const status = await requestStatus(parsedUrl.href, 'HEAD');
-      if (status === 404 || status === 410) {
-        return { availability: 'unavailable', method: 'HEAD' };
-      }
+      response = await request(url, deadline, 'HEAD');
     } catch {
-      // Fall back to GET when HEAD is unsupported or unavailable.
+      if (deadline.aborted) return 'unknown';
     }
-  }
-
-  const availability = await checkPageAvailability(parsedUrl);
-  if (availability !== 'unknown') {
-    return { availability, method: 'GET' };
-  }
-
-  if (preferredMethod !== 'HEAD') {
-    try {
-      const status = await requestStatus(parsedUrl.href, 'HEAD');
-      if (status === 404 || status === 410) {
-        return { availability: 'unavailable', method: 'HEAD' };
-      }
-    } catch {
-      // Both methods failed; leave the bookmark unverified.
+    if (!response || [0, 405, 501].includes(response.status)) {
+      response = await request(url, deadline, 'GET');
     }
-  }
-
-  return { availability: 'unknown', method: null };
-};
-
-export const checkDomainAvailability = async (
-  url: string,
-): Promise<UrlAvailability> => {
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(url);
-  } catch {
-    return 'unknown';
-  }
-  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-    return 'unknown';
-  }
-
-  let status: number | null;
-  try {
-    status = await requestStatus(parsedUrl.href, 'HEAD');
-  } catch {
-    try {
-      status = await requestStatus(parsedUrl.href, 'GET');
-    } catch {
-      return 'unknown';
-    }
-  }
-
-  if (status === 405 || status === 501 || status === null) {
-    try {
-      status = await requestStatus(parsedUrl.href, 'GET');
-    } catch {
-      return 'unknown';
-    }
-  }
-
-  if (status === null) return 'unknown';
-  if (status >= 200 && status < 500) return 'available';
-  return 'unavailable';
-};
+    if (response.status === 0) return 'unknown';
+    return response.status < 500 ? 'available' : 'unavailable';
+  });

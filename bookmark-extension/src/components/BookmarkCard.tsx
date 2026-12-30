@@ -23,17 +23,15 @@ import {
   ListItemButton,
   ListItemText,
 } from '@mui/material';
-import {
-  Visibility,
-  Edit,
-  Delete,
-  ErrorOutline,
-  FolderOpen,
-  Add as AddIcon,
-  Close,
-  Star,
-  StarBorder,
-} from '@mui/icons-material';
+import Visibility from '@mui/icons-material/Visibility';
+import Edit from '@mui/icons-material/Edit';
+import Delete from '@mui/icons-material/Delete';
+import ErrorOutline from '@mui/icons-material/ErrorOutline';
+import FolderOpen from '@mui/icons-material/FolderOpen';
+import AddIcon from '@mui/icons-material/Add';
+import Close from '@mui/icons-material/Close';
+import Star from '@mui/icons-material/Star';
+import StarBorder from '@mui/icons-material/StarBorder';
 import { Bookmark } from '../types/bookmark';
 import {
   getSortedCategories,
@@ -65,7 +63,7 @@ interface BookmarkCardProps {
   bookmarkFolderName: string;
   bookmarkTypes: string[];
   onAddBookmarkType: (type: string) => Promise<void>;
-  onDismissDetected?: () => void;
+  onDismissDetected?: (id: string) => void;
 }
 
 interface VideoMetadata {
@@ -485,10 +483,11 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({
     );
   };
 
-  const sortedCategories = getSortedCategories(categories, bookmark.categories);
-  const availableCategories = sortedCategories.filter(
-    (cat) => !bookmark.categories.includes(cat.name)
-  );
+  const availableCategories = showCategoryDialog
+    ? getSortedCategories(categories, bookmark.categories).filter(
+        (cat) => !bookmark.categories.includes(cat.name),
+      )
+    : [];
 
   const formatDate = (dateString: string) => {
     const date = new Date(dateString);
@@ -721,7 +720,7 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({
               <Button
                 size="small"
                 startIcon={<Close />}
-                onClick={onDismissDetected}
+                onClick={() => onDismissDetected(bookmark.id)}
                 sx={{ flexShrink: 0, minWidth: 'auto', px: 0.75 }}
               >
                 Ocultar
@@ -785,6 +784,7 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({
               >
                 {directVideo ? (
                   <video
+                    preload="metadata"
                     src={thumbData.embedUrl}
                     controls
                     onLoadedMetadata={(event) => {
@@ -815,6 +815,7 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({
                   />
                 ) : thumbData.iframeAllowed ? (
                   <iframe
+                    loading="lazy"
                     src={thumbData.embedUrl}
                     onLoad={() => {
                       void handleFetchEmbedMetadata();
@@ -919,6 +920,7 @@ const BookmarkCard: React.FC<BookmarkCardProps> = ({
                 }}
               >
                 <img
+                  loading="lazy"
                   src={thumbData.imageUrl}
                   alt={bookmark.title}
                   style={{

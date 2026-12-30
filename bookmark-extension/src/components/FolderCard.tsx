@@ -7,9 +7,7 @@ import {
   useTheme,
   alpha,
 } from '@mui/material';
-import {
-  Folder,
-} from '@mui/icons-material';
+import Folder from '@mui/icons-material/Folder';
 
 interface FolderCardProps {
   folderId: string;
@@ -84,4 +82,4 @@ const FolderCard: React.FC<FolderCardProps> = ({ folderId, folderName, onNavigat
   );
 };
 
-export default FolderCard;
+export default React.memo(FolderCard);

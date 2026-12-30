@@ -1,3 +1,5 @@
+import { readResponsePrefix } from "../responseBody";
+
 export interface VideoPageMetadata {
   title: string | null;
   duration: number | null;
@@ -92,6 +94,10 @@ const findPageThumbnail = (document: Document, pageUrl: URL): string | null => {
     getMetaContent(document, ["video:thumbnail", "og:video:thumbnail"]),
     document.querySelector<HTMLLinkElement>('link[rel~="image_src"]')?.getAttribute("href") ?? null,
   ];
+  for (const source of declaredImages) {
+    const normalized = normalizeImageUrl(source, pageUrl);
+    if (normalized) return normalized;
+  }
   const structuredImages: string[] = [];
   document.querySelectorAll('script[type="application/ld+json"]').forEach((script) => {
     try {
@@ -100,7 +106,7 @@ const findPageThumbnail = (document: Document, pageUrl: URL): string | null => {
       // Continue without malformed structured data.
     }
   });
-  const prioritizedSources = [...declaredImages, ...structuredImages,
+  const prioritizedSources = [...structuredImages,
     ...Array.from(document.querySelectorAll("video[poster]"))
       .map((video) => video.getAttribute("poster"))
       .filter((poster): poster is string => Boolean(poster))];
@@ -109,7 +115,9 @@ const findPageThumbnail = (document: Document, pageUrl: URL): string | null => {
     if (normalized) return normalized;
   }
 
-  const candidates = Array.from(document.querySelectorAll("img")).flatMap((image, index) => {
+  let bestScore = -Infinity;
+  let bestImage: string | null = null;
+  for (const image of document.querySelectorAll("img")) {
     const pictureSrcset = image.closest("picture")?.querySelector("source[srcset]")?.getAttribute("srcset") ?? null;
     const source = image.getAttribute("data-src") ||
       image.getAttribute("data-lazy-src") ||
@@ -121,7 +129,7 @@ const findPageThumbnail = (document: Document, pageUrl: URL): string | null => {
       getSrcsetCandidate(pictureSrcset) ||
       image.getAttribute("src");
     const url = normalizeImageUrl(source, pageUrl);
-    if (!url) return [];
+    if (!url) continue;
     const width = parsePositiveInteger(image.getAttribute("width")) ?? 0;
     const height = parsePositiveInteger(image.getAttribute("height")) ?? 0;
     const descriptor = [url, image.alt, image.className, image.id].join(" ");
@@ -129,15 +137,14 @@ const findPageThumbnail = (document: Document, pageUrl: URL): string | null => {
     const previewHint = /thumbnail|preview|poster|cover|featured|hero/i.test(descriptor);
     const area = width * height;
     const tooSmall = (width > 0 && width < 100) || (height > 0 && height < 70);
-    return {
-      url,
-      index,
-      score: (previewHint ? 1_000_000 : 0) + Math.min(area, 900_000) -
-        (decorative ? 2_000_000 : 0) - (tooSmall ? 1_000_000 : 0),
-    };
-  });
-  candidates.sort((a, b) => b.score - a.score || a.index - b.index);
-  return candidates[0]?.url ?? null;
+    const score = (previewHint ? 1_000_000 : 0) + Math.min(area, 900_000) -
+      (decorative ? 2_000_000 : 0) - (tooSmall ? 1_000_000 : 0);
+    if (score > bestScore) {
+      bestScore = score;
+      bestImage = url;
+    }
+  }
+  return bestImage;
 };
 
 const getSrcsetCandidate = (srcset: string | null): string | null => {
@@ -154,15 +161,24 @@ const getSrcsetCandidate = (srcset: string | null): string | null => {
   return candidates[0]?.source ?? null;
 };
 
-export async function fetchVideoPageMetadata(embedUrl: string): Promise<VideoPageMetadata> {
+export async function fetchVideoPageMetadata(embedUrl: string, signal?: AbortSignal): Promise<VideoPageMetadata> {
   const url = new URL(embedUrl);
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new Error("El embed debe usar HTTP o HTTPS");
   }
-  const response = await fetch(url.href, { credentials: "omit" });
-  if (!response.ok) throw new Error(`El servidor respondió HTTP ${response.status}`);
-
-  const document = new DOMParser().parseFromString(await response.text(), "text/html");
+  const timeout = AbortSignal.timeout(10_000);
+  const response = await fetch(url.href, {
+    credentials: "omit",
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  const type = response.headers.get("content-type");
+  if (!response.ok || (type && !/text\/|application\/xhtml\+xml/i.test(type))) {
+    void response.body?.cancel().catch(() => {});
+    if (!response.ok) throw new Error(`El servidor respondió HTTP ${response.status}`);
+    throw new Error("Este archivo no contiene una página con vista previa.");
+  }
+  const html = await readResponsePrefix(response, 1024 * 1024);
+  const document = new DOMParser().parseFromString(html, "text/html");
   const pageUrl = new URL(response.url || url.href);
   const rawDuration = getMetaContent(document, ["video:duration", "og:video:duration"]);
   const parsedDuration = rawDuration === null ? Number.NaN : Number(rawDuration);

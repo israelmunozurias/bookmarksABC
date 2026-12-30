@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -6,7 +6,8 @@ import {
   CircularProgress,
   Typography,
 } from '@mui/material';
-import { Language, OpenInNew } from '@mui/icons-material';
+import Language from '@mui/icons-material/Language';
+import OpenInNew from '@mui/icons-material/OpenInNew';
 import { fetchVideoPageMetadata } from '../utils/media/pageMetadataUtils';
 
 interface WebsitePreviewProps {
@@ -35,25 +36,39 @@ const initialState: PreviewState = {
 const WebsitePreview: React.FC<WebsitePreviewProps> = ({ url, title, faviconUrl, onOpen }) => {
   const [preview, setPreview] = useState<PreviewState>(initialState);
 
+  const container = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  const [permissionVersion, setPermissionVersion] = useState(0);
+
   useEffect(() => {
-    let active = true;
+    const element = container.current;
+    if (!element || visible) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setVisible(true);
+    }, { rootMargin: '300px' });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [visible]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const controller = new AbortController();
+    const { signal } = controller;
     const loadPreview = async () => {
       try {
-        const pageUrl = new URL(url);
-        const originPermission = { origins: [`${pageUrl.origin}/*`] };
-        const hasPermission =
+        const origin = new URL(url).origin;
+        const hasPermission = (
           typeof chrome !== 'undefined' &&
-          Boolean(chrome.permissions?.contains) &&
-          await chrome.permissions.contains(originPermission);
-        if (!active) return;
+          await chrome.permissions?.contains({ origins: [`${origin}/*`] })
+        );
+        if (signal.aborted) return;
         if (!hasPermission) {
           setPreview({ ...initialState, status: 'permission-required' });
           return;
         }
-
         setPreview(initialState);
-        const metadata = await fetchVideoPageMetadata(url);
-        if (active) {
+        const metadata = await fetchVideoPageMetadata(url, signal);
+        if (!signal.aborted) {
           setPreview({
             status: 'ready',
             pageTitle: metadata.title,
@@ -62,22 +77,18 @@ const WebsitePreview: React.FC<WebsitePreviewProps> = ({ url, title, faviconUrl,
           });
         }
       } catch (error) {
-        if (active) {
+        if (!signal.aborted) {
           setPreview({
+            ...initialState,
             status: 'error',
-            pageTitle: null,
-            imageUrl: null,
             error: error instanceof Error ? error.message : 'No se pudo cargar la vista previa.',
           });
         }
       }
     };
-
     void loadPreview();
-    return () => {
-      active = false;
-    };
-  }, [url]);
+    return () => controller.abort();
+  }, [url, visible, permissionVersion]);
 
   const handleAuthorize = async () => {
     setPreview(initialState);
@@ -85,31 +96,20 @@ const WebsitePreview: React.FC<WebsitePreviewProps> = ({ url, title, faviconUrl,
       if (typeof chrome === 'undefined' || !chrome.permissions?.request) {
         throw new Error('Abre el gestor desde la extensión instalada en Chrome.');
       }
-      const granted = await chrome.permissions.request({
-        origins: ALL_HTTP_ORIGINS,
-      });
+      const granted = await chrome.permissions.request({ origins: ALL_HTTP_ORIGINS });
       if (!granted) {
         setPreview({
+          ...initialState,
           status: 'permission-required',
-          pageTitle: null,
-          imageUrl: null,
           error: 'Se necesita permiso para mostrar vistas previas de todos los sitios.',
         });
         return;
       }
-
-      const metadata = await fetchVideoPageMetadata(url);
-      setPreview({
-        status: 'ready',
-        pageTitle: metadata.title,
-        imageUrl: metadata.thumbnail,
-        error: null,
-      });
+      setPermissionVersion(version => version + 1);
     } catch (error) {
       setPreview({
+        ...initialState,
         status: 'error',
-        pageTitle: null,
-        imageUrl: null,
         error: error instanceof Error ? error.message : 'No se pudo cargar la vista previa.',
       });
     }
@@ -117,6 +117,7 @@ const WebsitePreview: React.FC<WebsitePreviewProps> = ({ url, title, faviconUrl,
 
   return (
     <Box
+      ref={container}
       sx={{
         position: 'relative',
         width: '100%',
