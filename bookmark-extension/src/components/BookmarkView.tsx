@@ -11,14 +11,13 @@ import { MoveFilteredDialog } from './MoveFilteredDialog';
 import { ScanPanel } from './ScanPanel';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import {
-  fetchTreeAndBookmarks, fetchCategories, navigateToFolder,
+  bookmarkRemoved, fetchTreeAndBookmarks, fetchCategories, navigateToFolder,
   setSearchQuery, setCurrentPage, setPageSize,
 } from '../store/bookmarkSlice';
 import { useBookmarkPreferences } from '../hooks/useBookmarkPreferences';
 import { useArtistCatalog, useLinkSearchPosts } from '../hooks/useArtistCatalog';
 import { useLibrary } from '../hooks/useLibrary';
 import { useScan } from '../hooks/useScan';
-import { filterBookmarks, filterByArtists, getScanCandidates } from '../utils/library';
 import { defaultLibraryFilters, sameLibraryFilters, type Bookmark, type ViewMode, type SortOption } from '../types/bookmark';
 
 const ThumbnailRulesView = lazy(() => import('./ThumbnailRulesView'));
@@ -46,18 +45,18 @@ export default function BookmarkView() {
   const [section, setSection] = useState<LibrarySection>('library');
   const [artistSearch, setArtistSearch] = useState('');
   const showUnavailableOnly = section === 'detected';
-  const artists = section === 'art' || section === 'artH';
+  const artists = section === 'artists';
   const [checkingDomains, setCheckingDomains] = useState(false);
   const [domainError, setDomainError] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [moveIds, setMoveIds] = useState<string[] | null>(null);
 
-  const directory = useArtistCatalog();
+  const directory = useArtistCatalog(setNotice);
   const { owners, official } = directory.index;
-  const { profiles, profileGroups } = directory.source;
+  const { profiles, profileGroups, artistFolderIds } = directory.source;
   const library = useLibrary({
     bookmarks, folders, currentFolderId, searchQuery, selectedDomain, showUnavailableOnly,
-    sortOption, scan, currentPage, pageSize, filters, owners, profiles, official, profileGroups,
+    sortOption, scan, currentPage, pageSize, filters, owners, profiles, official, profileGroups, artistFolderIds,
   });
   useLinkSearchPosts(directory, section === 'library' && library.filtered && searchText === searchQuery
     ? library.results : undefined);
@@ -81,6 +80,30 @@ export default function BookmarkView() {
   useEffect(() => {
     void dispatch(fetchTreeAndBookmarks());
     void dispatch(fetchCategories());
+    if (typeof chrome === 'undefined' || !chrome.bookmarks) return;
+    const events = chrome.bookmarks;
+    let refreshTimer: number | undefined;
+    const refreshTree = () => {
+      window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => void dispatch(fetchTreeAndBookmarks({ silent: true })), 60);
+    };
+    const removed = (id: string, { node }: chrome.bookmarks.BookmarkRemoveInfo) => {
+      if (node.url) dispatch(bookmarkRemoved(id));
+      else refreshTree();
+    };
+    events.onCreated?.addListener(refreshTree);
+    events.onChanged?.addListener(refreshTree);
+    events.onMoved?.addListener(refreshTree);
+    events.onImportEnded?.addListener(refreshTree);
+    events.onRemoved?.addListener(removed);
+    return () => {
+      window.clearTimeout(refreshTimer);
+      events.onCreated?.removeListener(refreshTree);
+      events.onChanged?.removeListener(refreshTree);
+      events.onMoved?.removeListener(refreshTree);
+      events.onImportEnded?.removeListener(refreshTree);
+      events.onRemoved?.removeListener(removed);
+    };
   }, [dispatch]);
 
   useEffect(() => {
@@ -95,12 +118,13 @@ export default function BookmarkView() {
     setSelectedDomain(null);
     setFilters(defaultLibraryFilters);
     setSearchText('');
+    if (artistFolderIds.has(id)) setSortOption(previous => previous === 'artists-desc' ? 'date-desc' : previous);
     void dispatch(navigateToFolder(id));
-  }, [dispatch]);
+  }, [dispatch, artistFolderIds]);
 
   const selectSection = useCallback((section: LibrarySection) => {
     setSection(section);
-    if (section === 'art' || section === 'artH') setArtistSearch('');
+    if (section === 'artists') setArtistSearch('');
     setDrawerOpen(false);
     if (section === 'library' || section === 'detected') changePage(1);
   }, [changePage]);
@@ -123,11 +147,7 @@ export default function BookmarkView() {
   async function toggleScan() {
     if (scan.status === 'running') return scanner.stop();
     if (searchText !== searchQuery) dispatch(setSearchQuery(searchText));
-    // A click can arrive before the search debounce expires.
-    const candidates = searchText === searchQuery ? library.candidates :
-      getScanCandidates(filterByArtists(filterBookmarks(library.all, searchText, selectedDomain, filters, profiles),
-        filters, owners, official, profileGroups));
-    const started = await scanner.start(candidates, {
+    const started = await scanner.start(library.scanCandidatesFor(searchText), {
       folderId: currentFolderId, searchQuery: searchText, domain: selectedDomain, filters,
     });
     if (started) selectSection('detected');
@@ -159,7 +179,7 @@ export default function BookmarkView() {
   const running = scan.status === 'running';
   return (
     <div className="app-shell">
-      <LibrarySidebar open={drawerOpen} onClose={closeDrawer} section={section}
+      <LibrarySidebar open={drawerOpen} onClose={closeDrawer} section={section} allBookmarkCount={library.allBookmarkCount}
         detectedCount={library.unavailableCount}
         onSection={selectSection}
         onNavigate={navigate} />
@@ -173,7 +193,7 @@ export default function BookmarkView() {
         <main className="library">
           {artists ? (
             <Suspense fallback={<CircularProgress aria-label="Cargando artistas" />}>
-              <ArtistsView key={section} group={section} cards={cards} query={artistSearch} clearQuery={() => setArtistSearch('')} />
+              <ArtistsView cards={cards} query={artistSearch} clearQuery={() => setArtistSearch('')} />
             </Suspense>
           ) : section === 'rules' ? (
             <Suspense fallback={<CircularProgress aria-label="Cargando reglas" />}>
@@ -241,7 +261,8 @@ export default function BookmarkView() {
                   ) : (
                     <div className="empty-state">
                       <BookmarksOutlined />
-                      <strong>{showUnavailableOnly
+                      <strong>{library.excludedFolder ? 'Las búsquedas de Biblioteca omiten art, artH y sus subcarpetas.'
+                        : showUnavailableOnly
                         ? running ? 'Buscando enlaces caídos…' : 'Sin enlaces caídos en este filtro'
                         : library.filtered ? 'No hay coincidencias' : 'Esta carpeta está vacía'}</strong>
                       {library.filtered && <Button onClick={() => {

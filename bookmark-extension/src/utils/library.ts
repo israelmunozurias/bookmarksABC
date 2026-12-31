@@ -3,15 +3,21 @@ import { normalizeText } from './artistNames';
 import { artistGroup, type Artist, type ArtistGroup } from './artists';
 import type { DeadUrlScanState } from '../types/deadUrlScan';
 
-export function indexFolder(bookmarks: Bookmark[], folderIds: Set<string>, currentId: string) {
+export function indexFolder(
+  bookmarks: Bookmark[], folderIds: Set<string>, currentId: string,
+  artistFolderIds?: ReadonlySet<string>, scope: 'browse' | 'search' = 'search',
+) {
   const byId = new Map<string, Bookmark>();
   const direct: Bookmark[] = [];
   const counts = new Map<string, number>();
   for (const item of bookmarks) {
     if (!folderIds.has(item.folderId)) continue;
+    const artistFolder = artistFolderIds?.has(item.folderId);
+    if (artistFolder && scope === 'search') continue;
     byId.set(item.id, item);
     if (item.folderId === currentId) direct.push(item);
-    if (item.domain) counts.set(item.domain, (counts.get(item.domain) ?? 0) + 1);
+    // Domain chips always launch a search, even when displayed while browsing.
+    if (!artistFolder && item.domain) counts.set(item.domain, (counts.get(item.domain) ?? 0) + 1);
   }
   const domains = Array.from(counts, ([domain, count]) => ({ domain, count }))
     .sort((a, b) => b.count - a.count);
@@ -37,7 +43,7 @@ export function filterBookmarks(
   );
 }
 
-type ArtistLink = Pick<Artist, 'id' | 'name'>;
+type ArtistLink = Pick<Artist, 'id' | 'name'> & Partial<Pick<Artist, 'sites'>>;
 export type PostOwners = ReadonlyMap<string, ArtistLink[]>;
 export type OfficialSites = ReadonlyMap<string, { artist: ArtistLink }>;
 
@@ -49,15 +55,16 @@ export function filterByArtists(
   const { association } = filters;
   if (!query && association === 'all') return items;
   const group = association === 'women' ? 'art' : association === 'men' ? 'artH' : null;
+  const groupOf = (artist: ArtistLink) => artistGroup(artist, profileGroups);
   const matches = (artist: ArtistLink) => !query || normalizeText(artist.name).includes(query);
   return items.filter(item => {
     const profile = official?.get(item.id);
     const artists = profile ? [profile.artist] : owners.get(item.url);
     if (association === 'without') return !artists?.length && !query;
     if (!artists?.length) return !!group && !query && profileGroups?.get(item.id) === group;
-    if (group) return artists.some(artist => artistGroup(artist) === group && matches(artist));
-    if (association === 'both' && !(artists.some(artist => artistGroup(artist) === 'art') &&
-        artists.some(artist => artistGroup(artist) === 'artH'))) return false;
+    if (group) return artists.some(artist => groupOf(artist) === group && matches(artist));
+    if (association === 'both' && !(artists.some(artist => groupOf(artist) === 'art') &&
+        artists.some(artist => groupOf(artist) === 'artH'))) return false;
     return !query || artists.some(matches);
   });
 }

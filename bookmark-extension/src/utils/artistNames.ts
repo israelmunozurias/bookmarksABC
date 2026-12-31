@@ -15,7 +15,8 @@ function decode(text: string) {
   }
 }
 
-const profilePath = /^(?:artists?|artistas?|models?|modelos?|people|pornstars?|profiles?|perfiles|perfil|users?|members?|creators?|author|in|u)$/i;
+const profilePath = /^(?:artists?|artistas?|models?|modelos?|people|pornstars?|profiles?|perfiles|perfil|users?|members?|creators?|author|actors?|actress(?:es)?|actriz|actrices|performers?|in|u)$/i;
+const profileParameter = /^(?:artist(?:_?name)?|artista|model(?:_?name)?|modelo|username|user|handle|performer)$/i;
 const generic = /^(?:home|inicio|sin titulo|sin nombre|untitled|official|oficial|sitio oficial|pagina oficial|official website|official site|page|pagina|channel|canal|login|sign in|iniciar sesion|posts?|videos?|photos?|fotos?|pictures?|gallery|galeria|index|about|bio|search|explore|feed|404|not found|page not found)$/;
 
 function cleanName(text: string) {
@@ -29,7 +30,9 @@ function cleanName(text: string) {
 
 // Prefer a display name to a handle. A profile slug also disambiguates titles
 // that put the site's brand or a page description before the person's name.
-export function extractArtistName(bookmark: Pick<Bookmark, 'title' | 'url'>): string | null {
+export function extractArtistName(
+  bookmark: Pick<Bookmark, 'title' | 'url'>, excluded?: ReadonlySet<string>,
+): string | null {
   const url = new URL(bookmark.url);
   const host = url.hostname.replace(/^www\./, '');
   const brand = artistKey(host.split('.')[0]);
@@ -37,15 +40,29 @@ export function extractArtistName(bookmark: Pick<Bookmark, 'title' | 'url'>): st
   const valid = (name: string) => {
     const text = normalizeText(name);
     return /\p{L}/u.test(text) && text.split(' ').length <= 6 &&
-      !generic.test(text) && !profilePath.test(text) &&
+      !generic.test(text) && !profilePath.test(text) && !excluded?.has(artistKey(name)) &&
       (ownWebsite || artistKey(name) !== brand) && artistKey(name) !== artistKey(host);
   };
   const parts = url.pathname.split('/').filter(Boolean).map(decode);
   const index = parts.findIndex(part => profilePath.test(part));
-  const slug = parts.find(part => part.startsWith('@')) ??
+  let slug = parts.find(part => part.startsWith('@')) ??
     (index >= 0 ? parts[index + 1] : parts.length === 1 ? parts[0] : '');
-  const handle = cleanName((slug || '').replace(/\.html?$/i, '').replace(/-\d+$/, '')
-    .replace(/[-_.]+/g, ' '));
+  // Some profile paths put the numeric ID before the name.
+  if (index >= 0 && /^\d+$/.test(slug)) slug = parts[index + 2] || '';
+  const handleName = (value: string) => cleanName(value.replace(/\.html?$/i, '')
+    .replace(/^\d+[-_]/, '').replace(/-\d+$/, '').replace(/[-_.]+/g, ' '));
+  let handle = handleName(slug || '');
+  if (!valid(handle)) {
+    // Only explicit profile parameters can identify a person. Ignore search
+    // terms, tracking metadata, links and conflicting usernames.
+    const candidates = new Map<string, string>();
+    url.searchParams.forEach((value, key) => {
+      if (!profileParameter.test(key) || !/^@?[\p{L}\p{M}\p{N} ._-]+$/u.test(value)) return;
+      const candidate = handleName(value);
+      if (valid(candidate)) candidates.set(artistKey(candidate), candidate);
+    });
+    if (candidates.size === 1) handle = [...candidates.values()][0];
+  }
   const names = bookmark.title.replace(/https?:\/\/\S+/gi, '').replace(/^\(\d+\)\s*/, '')
     .split(/\s+[-–—/]\s+|[|•·:»]/)
     .map(cleanName).filter(valid);

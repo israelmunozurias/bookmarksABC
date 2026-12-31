@@ -18,16 +18,29 @@
   display: block;
   overflow: hidden;
 }
+.artist-card .media-frame {
+  aspect-ratio: 4 / 5;
+  max-height: 600px;
+}
 .player, .rule-image { background: #151927; }
 .media-frame > img, .media-frame > video, .media-frame > iframe,
-.website-preview > a, .website-preview > a img {
+.website-preview > :is(a, button), .website-preview > :is(a, button) > img {
   display: block;
   border: none;
   width: 100%;
   height: 100%;
   object-fit: contain;
+  object-position: center;
 }
-.website-preview > a img { object-fit: cover; }
+.media-frame > img, .website-preview > :is(a, button) {
+  position: absolute;
+  inset: 0;
+}
+/* Keep all four corners visible inside the rounded card, even at 16:9. */
+.media-frame > img, .website-preview > :is(a, button) > img {
+  box-sizing: border-box;
+  padding: 5px;
+}
 .website-preview {
   --shade: #d9ddff;
   --tint: #f2efff;
@@ -204,12 +217,6 @@
 .profile-link { border-top: 1px solid var(--line); padding-top: 7px; margin-top: 10px; font-size: 14px; }
 .bookmark-tags .artist-type { background: #efedff; color: #5340c5; }
 .library button.rule-image { background-color: #151927; }
-.website-preview > button, .website-preview > button img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
 .preview-fallback button.site-symbol::after { content: ""; position: absolute; inset: 0; }
 .preview-fallback button.site-symbol:focus-visible::after { box-shadow: inset 0 0 0 3px var(--accent); }
 .preview-fallback button.site-symbol ~ .MuiButton-root { z-index: 1; }

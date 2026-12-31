@@ -14,11 +14,12 @@ import ExpandMoreRounded from '@mui/icons-material/ExpandMoreRounded';
 import ChevronRightRounded from '@mui/icons-material/ChevronRightRounded';
 import PersonAddAltRounded from '@mui/icons-material/PersonAddAltRounded';
 import PersonOffOutlined from '@mui/icons-material/PersonOffOutlined';
+import LabelOutlined from '@mui/icons-material/LabelOutlined';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import { removeCategoryFromBookmark, moveToDeadFolder, updateBookmark } from '../store/bookmarkSlice';
 import type { Bookmark } from '../types/bookmark';
 import type { useArtistCatalog } from '../hooks/useArtistCatalog';
-import { artistGroup, artistGroups, canAssignPost, groupInfo, type Artist } from '../utils/artists';
+import { artistGroup, artistGroups, canAssignPost, groupInfo, type Artist, type ArtistGroup } from '../utils/artists';
 import { bookmarkType } from '../utils/library';
 import type { ThumbnailRule } from '../utils/media/thumbnailRuleUtils';
 import { BookmarkDialog, type DialogKind } from './BookmarkDialog';
@@ -61,9 +62,11 @@ export function CardFrame({ media, children, className = '', dead }: FrameProps)
   );
 }
 
-function ArtistLinks({ artists, edit }: { artists: Artist[]; edit?: (item: Artist) => void }) {
+function ArtistLinks({ artists, profileGroups, edit }: {
+  artists: Artist[]; profileGroups: ReadonlyMap<string, ArtistGroup>; edit?: (item: Artist) => void;
+}) {
   return artistGroups.map(group => {
-    const related = artists.filter(artist => artistGroup(artist) === group);
+    const related = artists.filter(artist => artistGroup(artist, profileGroups) === group);
     return related.length ? (
       <div key={group} className="bookmark-artist-row">
         <span>{groupInfo[group].label}</span>
@@ -136,11 +139,11 @@ function BookmarkCard({ bookmark, cards, onDismissDetected, summary, children, o
 
   function renameArtist(item: Artist) {
     setMenu(null);
-    setArtistAction({ kind: 'rename', id: item.id, site: group ? bookmark : undefined });
+    setArtistAction({ kind: 'rename', id: item.id });
   }
 
   return (
-    <CardFrame dead={isDead || Boolean(onDismissDetected)} media={
+    <CardFrame className={group ? 'artist-card' : ''} dead={isDead || Boolean(onDismissDetected)} media={
       <BookmarkMedia url={url} title={title} faviconUrl={bookmark.faviconUrl}
         rules={thumbnailRules} onOpen={markViewed} imageOnly={!!group} onDetails={showDetail}
         actionLabel={picking ? `Seleccionar a ${title}` : undefined} />
@@ -173,7 +176,8 @@ function BookmarkCard({ bookmark, cards, onDismissDetected, summary, children, o
       </div>
       {(!!relatedArtists?.length || onAddArtist) && (
         <div className="bookmark-artists">
-          {!!relatedArtists?.length && <ArtistLinks artists={relatedArtists} edit={directory.active ? undefined : renameArtist} />}
+          {!!relatedArtists?.length && <ArtistLinks artists={relatedArtists} profileGroups={source.profileGroups}
+            edit={directory.active ? undefined : renameArtist} />}
           {onAddArtist && (
             <Button size="small" startIcon={<PersonAddAltRounded />} aria-haspopup="dialog"
               onClick={() => onAddArtist(bookmark)}>Agregar artista</Button>
@@ -184,7 +188,7 @@ function BookmarkCard({ bookmark, cards, onDismissDetected, summary, children, o
         {group ? (
           <>
             <span className="tag-source artist-type">{bookmarkType(bookmark, source.profiles)}</span>
-            <span className="tag-source">{profile?.traits.Sexo || groupInfo[group].sex}</span>
+            <span className="tag-source">{groupInfo[group].sex}</span>
           </>
         ) : (
           <Select variant="standard" disableUnderline value={bookmarkType(bookmark, source.profiles)}
@@ -235,11 +239,17 @@ function BookmarkCard({ bookmark, cards, onDismissDetected, summary, children, o
           {profile && !directory.active && <MenuItem onClick={() => renameArtist(profile)}>
             <ListItemIcon><EditOutlined /></ListItemIcon>Editar nombre del artista
           </MenuItem>}
-          {group && <MenuItem disabled={!directory.ready || controls.saving} onClick={() => {
+          {profile && <MenuItem disabled={controls.saving} onClick={() => {
             setMenu(null);
-            setArtistAction({ kind: 'exclude', id: profile?.id, site: bookmark });
+            setArtistAction({ kind: 'reject', id: profile.id });
           }}>
             <ListItemIcon><PersonOffOutlined /></ListItemIcon>No es un artista
+          </MenuItem>}
+          {group && <MenuItem disabled={!directory.ready || controls.saving} onClick={() => {
+            setMenu(null);
+            setArtistAction({ kind: 'reclassify', id: profile?.id, site: bookmark });
+          }}>
+            <ListItemIcon><LabelOutlined /></ListItemIcon>Cambiar tipo de favorito
           </MenuItem>}
           {!summary && <MenuItem onClick={() => choose('edit')}><ListItemIcon><EditOutlined /></ListItemIcon>Editar título</MenuItem>}
           {!summary && <MenuItem onClick={() => choose('move')}><ListItemIcon><FolderOpenRounded /></ListItemIcon>Mover a carpeta</MenuItem>}

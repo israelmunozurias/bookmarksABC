@@ -33,6 +33,7 @@ export async function createScanner(children, fetch, storage = {}) {
     action: { onClicked: event() },
     alarms: {
       onAlarm: event(),
+      async get(name) { return alarms.get(name); },
       async create(name, options) { alarms.set(name, options); },
       async clear(name) { return alarms.delete(name); },
     },

@@ -10,20 +10,21 @@ import FolderOpenOutlined from '@mui/icons-material/FolderOpenOutlined';
 import CloseRounded from '@mui/icons-material/CloseRounded';
 import { useAppSelector } from '../store/hooks';
 import type { FolderNode } from '../types/bookmark';
-import { artistGroups, groupInfo, type ArtistGroup } from '../utils/artists';
+import DriveBackup from './DriveBackup';
 
-export type LibrarySection = 'library' | ArtistGroup | 'detected' | 'rules';
+export type LibrarySection = 'library' | 'artists' | 'detected' | 'rules';
 
 interface SidebarProps {
   open: boolean;
   onClose: () => void;
   section: LibrarySection;
   detectedCount: number;
+  allBookmarkCount: number;
   onSection: (section: LibrarySection) => void;
   onNavigate: (id: string) => void;
 }
 
-const FolderTree = React.memo(function FolderTree({ onNavigate }: Pick<SidebarProps, 'onNavigate'>) {
+const FolderTree = React.memo(function FolderTree({ onNavigate, allBookmarkCount }: Pick<SidebarProps, 'onNavigate' | 'allBookmarkCount'>) {
   const folders = useAppSelector(state => state.bookmarks.folders);
   const currentId = useAppSelector(state => state.bookmarks.currentFolderId);
   const path = useAppSelector(state => state.bookmarks.breadcrumbs);
@@ -74,7 +75,7 @@ const FolderTree = React.memo(function FolderTree({ onNavigate }: Pick<SidebarPr
     <div className="folder-tree">
       {root && (
         <ButtonBase className="nav-item" onClick={() => onNavigate(root.id)} aria-current={root.id === currentId}>
-          <FolderOpenOutlined />Todos los favoritos<span className="nav-count">{root.bookmarkCount}</span>
+          <FolderOpenOutlined />Todos los favoritos<span className="nav-count">{allBookmarkCount}</span>
         </ButtonBase>
       )}
       {rows.map(({ node, depth }) => {
@@ -120,18 +121,17 @@ function LibrarySidebar(props: SidebarProps) {
         <ButtonBase className="nav-item" aria-current={section === 'library'} onClick={() => props.onSection('library')}>
           <BookmarksOutlined />Biblioteca
         </ButtonBase>
-        {artistGroups.map(group => (
-          <ButtonBase key={group} className="nav-item" aria-current={section === group} onClick={() => props.onSection(group)}>
-            <PeopleOutlineRounded />Artistas · {groupInfo[group].label}
-          </ButtonBase>
-        ))}
+        <ButtonBase className="nav-item" aria-current={section === 'artists'} onClick={() => props.onSection('artists')}>
+          <PeopleOutlineRounded />Artistas
+        </ButtonBase>
         <ButtonBase className="nav-item" aria-current={section === 'detected'} onClick={() => props.onSection('detected')}>
           <LinkOffRounded />Enlaces caídos<span className="nav-count">{detectedCount}</span>
         </ButtonBase>
       </nav>
       <h2 className="sidebar-heading">Carpetas</h2>
-      <FolderTree onNavigate={props.onNavigate} />
+      <FolderTree onNavigate={props.onNavigate} allBookmarkCount={props.allBookmarkCount} />
       <div className="sidebar-footer">
+        <DriveBackup />
         <ButtonBase className="nav-item" aria-current={section === 'rules'} onClick={() => props.onSection('rules')}>
           <PhotoLibraryOutlined />Reglas de miniaturas
         </ButtonBase>

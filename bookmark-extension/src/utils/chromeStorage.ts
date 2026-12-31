@@ -13,6 +13,19 @@ const STORAGE_KEY_THUMBNAIL_RULES = 'thumbnail_rules';
 const STORAGE_KEY_THUMBNAIL_RULES_VERSION = 'thumbnail_rules_version';
 const THUMBNAIL_RULES_VERSION = 8;
 
+// Allowlist durable user data. Do not export scan queues, alarms or permissions.
+export const backupDefaults = {
+  [STORAGE_KEY_BOOKMARKS]: [] as BookmarkMetadata[],
+  [STORAGE_KEY_CATEGORIES]: [] as Category[],
+  [STORAGE_KEY_BOOKMARK_TYPES]: [] as string[],
+  [STORAGE_KEY_THUMBNAIL_RULES]: DEFAULT_THUMBNAIL_RULES,
+  [STORAGE_KEY_THUMBNAIL_RULES_VERSION]: THUMBNAIL_RULES_VERSION,
+};
+
+export async function readBackupMetadata() {
+  return await chrome.storage.local.get(backupDefaults) as typeof backupDefaults;
+}
+
 export const DEFAULT_BOOKMARK_TYPES = [
   'Sin tipo',
   'Video',

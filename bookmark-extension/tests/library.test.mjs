@@ -4,9 +4,42 @@ import { loadModule } from './loadModule.mjs';
 
 const { indexFolder, indexDetected, filterBookmarks, filterByArtists, sortLibrary, getScanCandidates, sortByDate, checkedInScope } =
   await loadModule('src/utils/library.ts');
+const { artistSources } = await loadModule('src/utils/artists.ts');
 const { findPlayerFrameIds } = await loadModule('src/utils/media/embedMetadata.ts');
 const { getThumbnailData } = await loadModule('src/utils/media/thumbnailRuleUtils.ts');
 const { requestScan } = await loadModule('src/utils/scanClient.ts');
+const { pendingDestination } = await loadModule('src/utils/pendingFolder.ts');
+
+test('pending 2 is only resolved on the bar, for live sites from either artist tree', async t => {
+  const previous = globalThis.chrome;
+  t.after(() => { globalThis.chrome = previous; });
+  const women = { id: 'a', parentId: '1', title: 'art', children: [] };
+  const men = { id: 'h', parentId: '1', title: 'artH', children: [] };
+  const sub = { id: 'sub', parentId: 'h', title: 'pending 2', children: [] };
+  men.children.push(sub);
+  const ana = { id: '11', title: 'Ana', parentId: 'a', url: 'https://web.test/ana' };
+  const leo = { id: '12', title: 'Leo', parentId: 'sub', url: 'https://web.test/leo' };
+  women.children.push(ana);
+  sub.children.push(leo);
+  const bar = { id: '1', parentId: '0', title: 'Barra', children: [women, men] };
+  let creates = 0;
+  globalThis.chrome = { bookmarks: {
+    getTree: async () => [{ id: '0', children: [bar] }],
+    async create(input) {
+      creates++;
+      assert.deepEqual(input, { parentId: '1', title: 'pending 2' });
+      const folder = { ...input, id: 'new', children: [] };
+      bar.children.push(folder);
+      return folder;
+    },
+  } };
+  assert.equal((await pendingDestination(leo)).id, 'new');
+  assert.equal((await pendingDestination(ana)).id, 'new');
+  assert.equal(creates, 1);
+  await assert.rejects(pendingDestination({ ...ana, url: 'https://web.test/changed' }), /cambió/);
+  ana.parentId = 'new';
+  await assert.rejects(pendingDestination(ana), /cambió/);
+});
 
 function bookmark(id, folderId, domain, extra = {}) {
   return {
@@ -30,6 +63,35 @@ test('browsing, recursive search and scan scope use the same collection', () => 
   assert.deepEqual(filterBookmarks(folder.all, 'guía', 'other.test'), [items[2]]);
   assert.deepEqual(filterBookmarks(folder.all, '/2', null), [items[1]]);
   assert.deepEqual(getScanCandidates([...folder.all, { ...items[0], httpOrigin: null }]), items.slice(0, 2));
+});
+
+test('Library searches skip both artist trees by folder, including reclassified, pending and nested bookmarks', () => {
+  const folders = [
+    { id: 'root', title: 'Barra', parentId: null },
+    { id: '62150', title: 'Renombrada', parentId: 'root' },
+    { id: 'nested', title: 'Perfiles', parentId: '62150' },
+    { id: 'men', title: ' artH ', parentId: 'root' },
+    { id: 'deep', title: 'Más perfiles', parentId: 'men' },
+    { id: 'other', title: 'Artículos', parentId: 'root' },
+  ];
+  const entries = [
+    bookmark('1', '62150', 'women.test', { title: 'Ana' }),
+    bookmark('2', 'nested', 'archive.test', { notArtist: true, categories: ['Ana'] }),
+    bookmark('3', 'men', 'men.test', { title: 'Ana' }),
+    bookmark('4', 'deep', 'men.test', { url: 'https://men.test/ana' }),
+    bookmark('5', 'other', 'women.test', { title: 'Ana', contentType: 'Art', url: 'https://women.test/1' }),
+    bookmark('6', 'root', 'blog.test', { categories: ['Ana'] }),
+  ];
+  const { artistFolderIds, profiles } = artistSources(entries, folders, 'root');
+  const ids = new Set(folders.map(folder => folder.id));
+  const search = indexFolder(entries, ids, 'root', artistFolderIds);
+  assert.deepEqual(filterBookmarks(search.all, 'ana', null), entries.slice(4));
+  assert.deepEqual(search.domains, [{ domain: 'women.test', count: 1 }, { domain: 'blog.test', count: 1 }]);
+  assert.deepEqual(getScanCandidates(search.all), entries.slice(4));
+  assert.equal(indexFolder(entries, new Set(['nested']), 'nested', artistFolderIds).all.length, 0);
+  assert.deepEqual(indexFolder(entries, ids, 'nested', artistFolderIds, 'browse').direct, [entries[1]]);
+  assert.deepEqual(indexFolder(entries, ids, 'root', artistFolderIds, 'browse').domains, search.domains);
+  assert.deepEqual([...profiles.keys()], ['1', '3', '4']);
 });
 
 test('sorting preserves the source order and paused progress uses exact IDs', () => {
@@ -125,6 +187,20 @@ test('Art uses folder profiles before processing, combines with artist names and
   const official = new Map([['m', { artist: { name: 'Leo Pérez' } }]]);
   assert.deepEqual(filterByArtists(art, { ...filters, association: 'with', artistQuery: 'perez' }, new Map(), official), [entries[1]]);
   assert.equal(sortLibrary(art, 'artists-desc', new Map(), official)[0].id, 'm');
+});
+
+test('related artists use their live profile folders even with conflicting IDs and saved sex fields', () => {
+  const woman = { id: 'h:ana', name: 'Ana', sites: [{ id: 'a' }], traits: { Sexo: 'Hombre' } };
+  const man = { id: 'leo', name: 'Leo', sites: [{ id: 'l' }], traits: { Sexo: 'Mujer' } };
+  const owners = new Map([[items[0].url, [woman]], [items[1].url, [man]], [items[2].url, [man, woman]]]);
+  const folders = new Map([['a', 'art'], ['l', 'artH']]);
+  const result = (association, artistQuery = '') =>
+    filterByArtists(items, { association, artistQuery }, owners, undefined, folders).map(item => item.id);
+  assert.deepEqual(result('women'), ['1', '3']);
+  assert.deepEqual(result('men'), ['2', '3']);
+  assert.deepEqual(result('both'), ['3']);
+  assert.deepEqual(result('men', 'ana'), []);
+  assert.deepEqual(result('women', 'leo'), []);
 });
 
 test('group filters include official and pending profiles, while Ambos requires a mixed post', () => {

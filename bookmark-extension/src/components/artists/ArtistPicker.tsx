@@ -56,12 +56,12 @@ export default function ArtistPicker({ post, cards, pageSize, close }: Props) {
         {!!selected.size && <div className="artist-row picker-selected" aria-label="Selección">
           {[...selected].map(id => {
             const artist = catalog.artists.get(id)!;
-            return <Chip key={id} label={artist.name + ' · ' + groupInfo[artistGroup(artist)].sex} color="primary"
+            return <Chip key={id} label={artist.name + ' · ' + groupInfo[artistGroup(artist, source.profileGroups)].sex} color="primary"
               disabled={saving} onDelete={() => toggle(id)} />;
           })}
         </div>}
         {artistGroups.map(group => {
-          const matches = items.filter(row => artistGroup(row.artist) === group);
+          const matches = items.filter(row => artistGroup(row.artist, source.profileGroups) === group);
           if (!matches.length) return null;
           return (
             <ArtistGrid key={group + query} title={groupInfo[group].label} items={matches} size={pageSize} render={row => {
@@ -81,7 +81,7 @@ export default function ArtistPicker({ post, cards, pageSize, close }: Props) {
             }} />
           );
         })}
-        {!items.length && <p>{rows.length ? 'No hay artistas con ese nombre o URL.' : 'Forma artistas en la sección Artistas para poder agregarlos.'}</p>}
+        {!items.length && <p>{rows.length ? 'No hay artistas con ese nombre o URL.' : 'Agrega perfiles en las carpetas art o artH para que aparezcan aquí.'}</p>}
       </DialogContent>
       <DialogActions>
         <Button onClick={close} disabled={saving}>Cancelar</Button>

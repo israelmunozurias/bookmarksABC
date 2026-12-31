@@ -31,7 +31,7 @@ test('filters, nested Caídos and shared URLs preserve the original IDs and frag
   assert.equal(result.results[1].url, nodes[1].url);
   assert.equal(result.nextIndex, 4);
   assert.equal(scanner.stats.trees, 1);
-  assert.equal(scanner.alarms.size, 0);
+  assert.equal(scanner.alarms.has('dead-url-scan'), false);
 });
 
 test('HTTP errors, network failures, HTML signals and access restrictions remain distinct', async () => {
@@ -104,7 +104,7 @@ test('stop aborts outstanding requests, resume skips out-of-order completions, r
   await scanner.message('stop');
   assert.equal(scanner.state().status, 'stopped');
   assert.deepEqual(scanner.state().checkedBookmarkIds, ['1']);
-  assert.equal(scanner.alarms.size, 0);
+  assert.equal(scanner.alarms.has('dead-url-scan'), false);
   slow = false;
   await scanner.start();
   const result = await scanner.waitFor();

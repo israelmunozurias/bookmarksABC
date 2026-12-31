@@ -6,12 +6,12 @@ import {
 import { useAppDispatch } from '../../store/hooks';
 import { reclassifyArtistSites } from '../../store/bookmarkSlice';
 import type { Bookmark } from '../../types/bookmark';
-import { artistGroup, artistId, updateArtist } from '../../utils/artists';
+import { artistGroup, artistId, groupInfo } from '../../utils/artists';
 import type { CardOptions } from '../BookmarkCard';
 
 export type ArtistAction =
-  | { kind: 'rename'; id: string; site?: Bookmark }
-  | { kind: 'exclude'; id?: string; site: Bookmark };
+  | { kind: 'rename' | 'reject'; id: string }
+  | { kind: 'reclassify'; id?: string; site: Bookmark };
 
 interface Props {
   action: ArtistAction;
@@ -19,29 +19,40 @@ interface Props {
   close: () => void;
 }
 
+const labels = {
+  reclassify: { title: 'Cambiar tipo de favorito', submit: 'Cambiar tipo' },
+  reject: { title: 'No es un artista', submit: 'Descartar y revisar' },
+  rename: { title: 'Editar nombre del artista', submit: 'Guardar nombre' },
+};
+
 export function ArtistEditor({ action, cards, close }: Props) {
   const dispatch = useAppDispatch();
   const { directory, bookmarkTypes } = cards;
-  const { controls: { catalog, saving, save }, failure } = directory;
-  const { site } = action;
+  const { controls: { catalog, saving, saveArtist, reject }, failure } = directory;
+  const site = action.kind === 'reclassify' ? action.site : undefined;
   const artist = action.id ? catalog.artists.get(action.id) : undefined;
-  const [exclude, setExclude] = useState(action.kind === 'exclude');
+  const [discard, setDiscard] = useState(action.kind === 'reject');
   const [name, setName] = useState(artist?.name ?? '');
-  const [allSites, setAllSites] = useState(!site);
+  const [allSites, setAllSites] = useState(false);
   const types = bookmarkTypes.filter(type => type !== 'Art');
   const [contentType, setContentType] = useState(site && types.includes(site.contentType) ? site.contentType : 'Sin tipo');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  const key = artist ? artistId(name, artistGroup(artist)) : '';
+  const group = artist && artistGroup(artist, directory.source.profileGroups);
+  const key = group ? artistId(name, group) : '';
   const duplicate = key !== artist?.id && catalog.artists.has(key);
   const sites = allSites ? artist?.sites ?? [] : site ? [site] : [];
   const busy = saving || pending;
-  const disabled = busy || (exclude ? !sites.length : !key || duplicate || name.trim() === artist?.name);
+  const disabled = busy || (site ? !sites.length : !artist || (!discard && (!key || name.trim() === artist.name)));
+  const mode = discard ? 'reject' : action.kind;
+  const submitLabel = mode === 'rename' && duplicate ? 'Unir fichas' : labels[mode].submit;
 
   async function submit() {
     if (disabled) return;
-    if (!exclude) {
-      if (artist && await save(() => updateArtist(catalog, { ...artist, name: name.trim() }))) close();
+    if (!site) {
+      if (!artist) return;
+      const ok = discard ? await reject(artist) : await saveArtist({ ...artist, name: name.trim() });
+      if (ok) close();
       return;
     }
     setPending(true);
@@ -59,18 +70,15 @@ export function ArtistEditor({ action, cards, close }: Props) {
 
   return (
     <Dialog open maxWidth="xs" fullWidth onClose={busy ? undefined : close} aria-labelledby="artist-editor-title">
-      <DialogTitle id="artist-editor-title">{exclude ? 'No es un artista' : 'Editar nombre del artista'}</DialogTitle>
+      <DialogTitle id="artist-editor-title">{labels[mode].title}</DialogTitle>
       <form onSubmit={event => { event.preventDefault(); void submit(); }}>
         <DialogContent dividers>
           {(error || failure) && <Alert severity="error" sx={{ mb: 2 }}>{error || failure}</Alert>}
-          {exclude ? (
+          {site ? (
             <>
-              <Typography sx={{ overflowWrap: 'anywhere', fontWeight: 600 }}>{artist?.name || site?.title}</Typography>
-              {site && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{site.url}</Typography>}
-              {!site && artist && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-                {artist.sites.length === 1 ? artist.sites[0].url : `El cambio se aplicará a los ${artist.sites.length} favoritos de esta ficha.`}
-              </Typography>}
-              {site && artist && artist.sites.length > 1 && (
+              <Typography sx={{ overflowWrap: 'anywhere', fontWeight: 600 }}>{artist?.name || site.title}</Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{site.url}</Typography>
+              {artist && artist.sites.length > 1 && (
                 <FormControlLabel control={<Checkbox checked={allSites} disabled={busy}
                   onChange={event => setAllSites(event.target.checked)} />}
                   label={`Aplicar a los ${artist.sites.length} favoritos de esta ficha`} />
@@ -87,20 +95,35 @@ export function ArtistEditor({ action, cards, close }: Props) {
                 {' '}Puedes volver a elegir Art en Biblioteca.
               </Typography>
             </>
+          ) : discard && artist ? (
+            <>
+              <Typography sx={{ overflowWrap: 'anywhere', fontWeight: 600 }}>
+                {artist.name} · {group && groupInfo[group].label}
+              </Typography>
+              <Typography variant="body2" sx={{ my: 1 }}>
+                Se quitará la ficha y se descartará este nombre para formar artistas en este grupo.
+                Se buscarán otros nombres en sus webs y se volverán a comparar sus posts con artistas de ambos grupos.
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                Las webs sin coincidencia quedarán en «Perfiles revisados sin asignar». Los favoritos seguirán en sus carpetas.
+              </Typography>
+            </>
           ) : (
             <>
               <TextField size="small" fullWidth margin="dense" label="Nombre del artista" value={name} autoFocus
-                disabled={busy} onChange={event => setName(event.target.value)} error={duplicate}
-                helperText={duplicate ? 'Ya existe un artista con ese nombre en este grupo.'
-                  : 'El cambio se aplica a toda la ficha y a sus posts. Los títulos en Chrome se conservan.'} />
-              <Button size="small" onClick={() => setExclude(true)} disabled={busy}>No es un artista</Button>
+                disabled={busy} onChange={event => setName(event.target.value)}
+                helperText="Se conservarán los enlaces y se buscarán más webs y posts con el nuevo nombre." />
+              {duplicate && <Alert severity="warning" sx={{ my: 1 }}>
+                Se unirán las fichas. En caso de conflicto se conservarán los datos de la ficha de destino.
+              </Alert>}
+              <Button size="small" onClick={() => setDiscard(true)} disabled={busy}>No es un artista</Button>
             </>
           )}
         </DialogContent>
         <DialogActions>
           <Button onClick={close} disabled={busy}>Cancelar</Button>
           <Button type="submit" variant="contained" disabled={disabled}>
-            {exclude ? 'Cambiar tipo' : 'Guardar nombre'}
+            {busy ? 'Guardando…' : submitLabel}
           </Button>
         </DialogActions>
       </form>

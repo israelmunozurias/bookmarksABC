@@ -1,4 +1,7 @@
 import { buildScanQueue, scanQueue } from "./utils/scanQueue";
+import { artistAuditAlarm, artistRetryAlarm, auditArtists, createArtistSync, ensureArtistAlarm } from "./utils/artistSync";
+import { artistAuditCommand } from "./types/artistAudit";
+import { backupAlarm, backupStatusKey, driveBackup } from "./utils/driveBackup";
 import { isLibraryFilters } from "./types/bookmark";
 import {
   DEAD_URL_SCAN_ALARM_NAME,
@@ -194,11 +197,38 @@ async function recoverScan() {
   await startScan(state.bookmarkIds, state.scope);
 }
 
-chrome.bookmarks.onRemoved.addListener(() => activeScan?.invalidate());
-chrome.bookmarks.onMoved.addListener(() => activeScan?.invalidate());
-chrome.bookmarks.onChanged.addListener(() => activeScan?.invalidate());
+const checkArtists = createArtistSync(auditArtists);
+function reportArtistError(error: unknown) {
+  console.error("No se pudo completar el registro de artistas", error);
+}
+function syncArtists() {
+  void checkArtists().catch(reportArtistError);
+}
+function bookmarksChanged() {
+  activeScan?.invalidate();
+  syncArtists();
+}
+chrome.bookmarks.onCreated.addListener(syncArtists);
+chrome.bookmarks.onRemoved.addListener(bookmarksChanged);
+chrome.bookmarks.onMoved.addListener(bookmarksChanged);
+chrome.bookmarks.onChanged.addListener(bookmarksChanged);
+chrome.bookmarks.onImportEnded?.addListener(syncArtists);
+
+// The worker can wake up without an install or startup event.
+void ensureArtistAlarm().catch(reportArtistError);
+
+async function checkDrive() {
+  const stored = await chrome.storage.local.get(backupStatusKey);
+  if (stored[backupStatusKey]?.folder) await driveBackup('check');
+}
+
+function reportBackupError(error: unknown) {
+  console.error('No se pudo verificar el respaldo de Google Drive', error);
+}
 
 chrome.runtime.onInstalled.addListener((details) => {
+  void checkDrive().catch(reportBackupError);
+  syncArtists();
   if (details.reason === "install") {
     void chrome.tabs.create({ url: chrome.runtime.getURL("index.html") });
   } else {
@@ -207,16 +237,21 @@ chrome.runtime.onInstalled.addListener((details) => {
 });
 
 chrome.runtime.onStartup.addListener(() => {
+  void checkDrive().catch(reportBackupError);
+  syncArtists();
   void enqueue(stopScan).catch((error: unknown) =>
     console.error("No se pudo detener el escaneo al iniciar Chrome:", error),
   );
 });
 
 chrome.action.onClicked.addListener(() => {
+  void checkDrive().catch(reportBackupError);
   void chrome.tabs.create({ url: chrome.runtime.getURL("index.html") });
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === backupAlarm) void driveBackup('automatic').catch(reportBackupError);
+  if (alarm.name === artistAuditAlarm || alarm.name === artistRetryAlarm) syncArtists();
   if (alarm.name === DEAD_URL_SCAN_ALARM_NAME && !activeScan) {
     void enqueue(recoverScan);
   }
@@ -229,6 +264,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     bookmarkIds?: unknown;
     scope?: unknown;
   };
+  if (command.type === artistAuditCommand) {
+    void checkArtists().then(sendResponse, error => sendResponse({
+      checkedAt: Date.now(), error: error instanceof Error ? error.message : String(error),
+    }));
+    return true;
+  }
   if (command.type === "dead-url-scan/handshake") {
     sendResponse({ ok: true, protocolVersion: DEAD_URL_SCAN_PROTOCOL_VERSION });
     return false;

@@ -51,16 +51,21 @@
   .artist-profile .site-symbol { width: 32px; height: 32px; }
   .artist-profile .preview-fallback .MuiButton-root { font-size: 10px; }
 }
-.domain-order { margin: 0 0 6px; font-size: 14px; }
+.domain-tools { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px 24px; }
+.domain-tools > .MuiTextField-root { flex: 1 1 240px; }
+.domain-tools form { flex: 1 1 380px; justify-content: flex-end; }
+.domain-card .bookmark-title { margin-right: 0; }
 .domain-card .domain-total {
-  margin-right: auto;
+  margin-left: auto;
+  white-space: nowrap;
+  font-size: 12px;
   text-align: center;
   background: #f0f2f7;
   border-radius: 7px;
   padding: 2px 7px;
   color: var(--ink);
 }
-.artist-filters .MuiTextField-root.artist-order { width: 188px; flex-basis: 188px; }
+.artist-filters .MuiTextField-root.artist-order { width: 204px; flex-basis: 204px; }
 .artist-filters + form { margin-block: 14px; }
 @media (max-width: 760px) {
   .artist-filters .MuiTextField-root { flex-basis: 128px; }
@@ -68,18 +73,14 @@
 }
 
 .artist-panel-body > section { margin-top: 18px; }
-.domain-card .bookmark-media { position: relative; }
 .domain-rank {
-  position: absolute;
-  top: 10px;
-  left: 10px;
+  flex: none;
   border-radius: 8px;
   background: var(--ink);
   color: white;
   font-size: 12px;
   font-weight: 650;
   padding: 3px 9px;
-  pointer-events: none;
 }
 .domain-card .bookmark-title a {
   font-size: 16px;
@@ -89,6 +90,7 @@
 }
 .domain-card .bookmark-title a:hover { color: var(--accent); text-decoration: underline; }
 .domain-card .bookmark-meta { margin-top: 12px; gap: 2px; flex-wrap: wrap; }
+.domain-card .bookmark-meta > :first-child { margin-right: auto; }
 .picker-post { margin-top: 4px; font-weight: 400; font-size: 14px; color: var(--muted); }
 .picker-selected { margin-top: 16px; }
 .artist-picker .bookmark-body > .MuiButton-root { margin-top: auto; }

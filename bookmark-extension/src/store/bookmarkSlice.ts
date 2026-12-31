@@ -12,11 +12,10 @@ import {
   saveCategories,
 } from "../utils/chromeStorage";
 import {
-  getAllBookmarksRecursive,
   getAllFolders,
   buildFolderBreadcrumbs,
 } from "../utils/bookmarkUtils";
-import { isDeadFolder } from "../types/deadUrlScan";
+import { getDeadFolderIds, loadBookmarkSnapshot } from "../utils/bookmarkSnapshot";
 import { runWithConcurrency } from "../utils/urlAvailability";
 
 interface BookmarkState {
@@ -29,6 +28,7 @@ interface BookmarkState {
   searchQuery: string;
   currentFolderId: string;
   rootFolderId: string;
+  treeRequest?: string;
   currentPage: number;
   pageSize: number;
 }
@@ -45,40 +45,6 @@ const initialState: BookmarkState = {
   rootFolderId: "",
   currentPage: 1,
   pageSize: 20,
-};
-
-const mergeStoredMetadata = (
-  bookmarks: Bookmark[],
-  storedBookmarks: BookmarkMetadata[],
-  deadFolderIds: Set<string>,
-): Bookmark[] => {
-  const storedById = new Map(
-    storedBookmarks.map((bookmark) => [bookmark.id, bookmark]),
-  );
-  for (const bookmark of bookmarks) {
-    const stored = storedById.get(bookmark.id);
-    if (stored) {
-      bookmark.isViewed = stored.isViewed ?? bookmark.isViewed;
-      bookmark.categories = stored.categories ?? bookmark.categories;
-      bookmark.favoriteType = stored.favoriteType ?? bookmark.favoriteType;
-      bookmark.contentType = stored.contentType ?? bookmark.contentType;
-      if (stored.notArtist) bookmark.notArtist = true;
-      bookmark.rating = stored.rating ?? bookmark.rating;
-    }
-    bookmark.isDead = deadFolderIds.has(bookmark.folderId);
-  }
-  return bookmarks;
-};
-
-// getAllFolders returns parents before their children.
-const getDeadFolderIds = (folders: FolderNode[]) => {
-  const ids = new Set<string>();
-  for (const folder of folders) {
-    if (isDeadFolder(folder.title) || (folder.parentId && ids.has(folder.parentId))) {
-      ids.add(folder.id);
-    }
-  }
-  return ids;
 };
 
 async function getOrCreateDeadFolder() {
@@ -133,33 +99,19 @@ const DEFAULT_CATEGORIES: Category[] = [
 /** Load the bookmark tree and all bookmark metadata once for folder filtering. */
 export const fetchTreeAndBookmarks = createAsyncThunk(
   "bookmarks/fetchTreeAndBookmarks",
-  async (_, { rejectWithValue, getState }) => {
+  async (_options: { silent: boolean } | undefined, { rejectWithValue, getState }) => {
     try {
       if (typeof chrome === "undefined" || !chrome.bookmarks?.getTree) {
         throw new Error("Abre Bookmark ABC desde la extensión de Chrome para ver tus favoritos.");
       }
-      const [tree, storedBookmarks] = await Promise.all([
-        chrome.bookmarks.getTree(), loadBookmarks(),
-      ]);
-      const folders = getAllFolders(tree);
-
-      // Find the bookmarks bar node (first child of root)
-      const bookmarksBar = tree[0]?.children?.[0];
-      const rootId = bookmarksBar?.id || "";
-
-      const bookmarks = getAllBookmarksRecursive(tree);
-      const deadFolderIds = getDeadFolderIds(folders);
-
-      // Merge stored metadata
-      const merged = mergeStoredMetadata(bookmarks, storedBookmarks, deadFolderIds);
-
+      const { folders, bookmarks, rootId } = await loadBookmarkSnapshot();
       const { currentFolderId } = (getState() as { bookmarks: BookmarkState }).bookmarks;
       const folderId = folders.some(folder => folder.id === currentFolderId) ? currentFolderId : rootId;
       const breadcrumbs = buildFolderBreadcrumbs(folderId, folders).map(({ id, title }) => ({ id, title }));
 
       return {
         folders,
-        bookmarks: merged,
+        bookmarks,
         rootId,
         folderId,
         breadcrumbs,
@@ -316,13 +268,12 @@ export const removeCategoryFromBookmark = createAsyncThunk(
 
 export const deleteBookmark = createAsyncThunk(
   "bookmarks/deleteBookmark",
-  async (bookmarkId: string, { rejectWithValue }) => {
+  async (bookmarkId: string, { dispatch, rejectWithValue }) => {
     try {
       await chrome.bookmarks.remove(bookmarkId);
-      const folders = getAllFolders(await chrome.bookmarks.getTree());
+      dispatch(bookmarkRemoved(bookmarkId));
       const stored = await loadBookmarks();
       await saveBookmarks(stored.filter((b) => b.id !== bookmarkId));
-      return { bookmarkId, folders };
     } catch (error) {
       return rejectWithValue(
         error instanceof Error ? error.message : "Unknown error",
@@ -428,6 +379,15 @@ const bookmarkSlice = createSlice({
   name: "bookmarks",
   initialState,
   reducers: {
+    // The Chrome event and a successful in-app deletion may arrive in either order.
+    bookmarkRemoved: (state, { payload: id }: PayloadAction<string>) => {
+      const index = state.bookmarks.findIndex(item => item.id === id);
+      if (index < 0) return;
+      const [removed] = state.bookmarks.splice(index, 1);
+      for (const folder of buildFolderBreadcrumbs(removed.folderId, state.folders)) {
+        folder.bookmarkCount = Math.max(0, folder.bookmarkCount - 1);
+      }
+    },
     setSearchQuery: (state, action: PayloadAction<string>) => {
       state.searchQuery = action.payload;
       state.currentPage = 1;
@@ -442,11 +402,14 @@ const bookmarkSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder
-      .addCase(fetchTreeAndBookmarks.pending, (state) => {
-        state.loading = true;
+      .addCase(fetchTreeAndBookmarks.pending, (state, action) => {
+        state.treeRequest = action.meta.requestId;
+        if (!action.meta.arg?.silent) state.loading = true;
         state.error = null;
       })
       .addCase(fetchTreeAndBookmarks.fulfilled, (state, action) => {
+        if (state.treeRequest !== action.meta.requestId) return;
+        delete state.treeRequest;
         state.loading = false;
         state.folders = action.payload.folders;
         state.bookmarks = action.payload.bookmarks;
@@ -455,6 +418,8 @@ const bookmarkSlice = createSlice({
         state.breadcrumbs = action.payload.breadcrumbs;
       })
       .addCase(fetchTreeAndBookmarks.rejected, (state, action) => {
+        if (state.treeRequest !== action.meta.requestId) return;
+        delete state.treeRequest;
         state.loading = false;
         state.error = action.payload as string;
       })
@@ -493,12 +458,6 @@ const bookmarkSlice = createSlice({
       .addCase(removeCategoryFromBookmark.fulfilled, (state, action) => {
         replaceBookmarkInState(state, action.payload);
       })
-      .addCase(deleteBookmark.fulfilled, (state, action) => {
-        state.bookmarks = state.bookmarks.filter(
-          (b) => b.id !== action.payload.bookmarkId,
-        );
-        state.folders = action.payload.folders;
-      })
       .addCase(moveBookmarksToDeadFolder.fulfilled, (state, action) => {
         state.folders = action.payload.folders;
         const moved = new Map(action.payload.movedBookmarks.map(bm => [bm.id, bm]));
@@ -525,6 +484,7 @@ const bookmarkSlice = createSlice({
 });
 
 export const {
+  bookmarkRemoved,
   setSearchQuery,
   setCurrentPage,
   setPageSize,

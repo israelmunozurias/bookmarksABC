@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadModule } from './loadModule.mjs';
 
-const { default: reducer, fetchTreeAndBookmarks, reclassifyArtistSites, updateBookmark } =
+const { default: reducer, fetchTreeAndBookmarks, reclassifyArtistSites, updateBookmark, bookmarkRemoved, deleteBookmark } =
   await loadModule('src/store/bookmarkSlice.ts');
 
 test('reclassification survives Chrome reload and other edits, and selecting Art restores just that profile', async t => {
@@ -40,4 +40,31 @@ test('reclassification survives Chrome reload and other edits, and selecting Art
   assert.equal(slice.bookmarks[0].rating, 4);
   assert.ok(!slice.bookmarks[1].notArtist);
   assert.equal(slice.bookmarks[1].contentType, 'Art');
+});
+
+test('Chrome and the manager can report the same deletion without decrementing folder counts twice', async t => {
+  const previous = globalThis.chrome;
+  t.after(() => { globalThis.chrome = previous; });
+  const sites = ['a', 'b'].map(id => ({ id, title: 'Ana', parentId: '62150', url: 'https://test.com/' + id }));
+  const folder = { id: '62150', parentId: '1', title: 'art', children: sites };
+  const tree = [{ id: '0', children: [{ id: '1', parentId: '0', title: 'Barra', children: [folder] }] }];
+  let slice;
+  const dispatch = action => { slice = reducer(slice, action); };
+  const run = thunk => thunk(dispatch, () => ({ bookmarks: slice })).unwrap();
+  let data = { bookmarks_data: [{ id: 'a', rating: 2 }, { id: 'b', rating: 3 }] };
+  globalThis.chrome = {
+    bookmarks: {
+      getTree: async () => structuredClone(tree),
+      remove: async id => { dispatch(bookmarkRemoved(id)); },
+    },
+    storage: { local: { get: async () => structuredClone(data), set: async values => { data = values; } } },
+  };
+  await run(fetchTreeAndBookmarks());
+  await run(deleteBookmark('a'));
+  assert.deepEqual(slice.bookmarks.map(item => item.id), ['b']);
+  assert.ok(slice.folders.every(item => item.bookmarkCount === 1));
+  assert.deepEqual(data.bookmarks_data, [{ id: 'b', rating: 3 }]);
+  dispatch(bookmarkRemoved('b'));
+  assert.equal(slice.bookmarks.length, 0);
+  assert.ok(slice.folders.every(item => item.bookmarkCount === 0));
 });

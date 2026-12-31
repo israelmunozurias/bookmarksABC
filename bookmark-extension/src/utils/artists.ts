@@ -7,6 +7,12 @@ export type ArtistPost = BookmarkRef & { manual?: boolean };
 
 export const artistGroups = ['art', 'artH'] as const;
 export type ArtistGroup = typeof artistGroups[number];
+export type ArtistScope = ArtistGroup | 'all';
+
+export function groupsInScope(scope: ArtistScope): readonly ArtistGroup[] {
+  return scope === 'all' ? artistGroups : [scope];
+}
+
 export const groupInfo = {
   art: { folderId: '62150', sex: 'Mujer', label: 'Mujeres' },
   artH: { folderId: '66795', sex: 'Hombre', label: 'Hombres' },
@@ -19,8 +25,14 @@ export function artistId(name: string, group: ArtistGroup) {
   return key && group === 'artH' ? 'h:' + key : key;
 }
 
-export function artistGroup({ id }: Pick<Artist, 'id'>): ArtistGroup {
-  return id.startsWith('h:') ? 'artH' : 'art';
+export function artistGroup(
+  { id, sites }: Pick<Artist, 'id'> & Partial<Pick<Artist, 'sites'>>,
+  profileGroups?: ReadonlyMap<string, ArtistGroup>,
+): ArtistGroup {
+  // Indexed sites are live and all belong to the same folder tree. The ID
+  // still identifies the saved group before indexing or if its folder is absent.
+  const group = sites?.length ? profileGroups?.get(sites[0].id) : undefined;
+  return group ?? (id.startsWith('h:') ? 'artH' : 'art');
 }
 
 export interface Artist {
@@ -28,28 +40,38 @@ export interface Artist {
   name: string;
   traits: Record<string, string>;
   sites: BookmarkRef[];
+  primaryUrl?: string;
   posts: ArtistPost[];
 }
 
-interface ArtistSettings {
+interface OfficialDomains {
   domains: string[];
-  domainOrder?: 'count' | 'manual';
-  fields: string[];
-  review: BookmarkRef[];
+  // Older catalogs ranked the first ten automatically. Once the user makes
+  // a choice, remember the actual size of the selected prefix, including zero.
+  primaryCount?: number;
+  // 'manual' is read only when migrating the previous arrow-based order.
+  domainOrder?: 'count' | 'primary' | 'manual';
 }
 
-export interface ArtistCatalog extends ArtistSettings {
+interface ArtistSettings {
+  fields: string[];
+  review: BookmarkRef[];
+  excludedNames?: string[];
+}
+
+export interface ArtistCatalog extends ArtistSettings, OfficialDomains {
   revision: number;
   artists: Map<string, Artist>;
-  men?: ArtistSettings;
+  // Only older catalogs have a second domain list.
+  men?: ArtistSettings & Partial<OfficialDomains>;
 }
 
 function defaultSettings(): ArtistSettings {
-  return { domains: [], domainOrder: 'count', fields: ['Sexo', 'Piel', 'Años'], review: [] };
+  return { fields: ['Sexo', 'Piel', 'Años'], review: [] };
 }
 
 export function emptyCatalog(): ArtistCatalog {
-  return { revision: 0, ...defaultSettings(), artists: new Map() };
+  return { revision: 0, domains: [], domainOrder: 'count', ...defaultSettings(), artists: new Map() };
 }
 
 export function groupSettings(catalog: ArtistCatalog, group: ArtistGroup): ArtistSettings {
@@ -66,9 +88,11 @@ export function artistSources(bookmarks: Bookmark[], folders: FolderNode[], barI
     const folder = folders.find(item => item.id === groupInfo[group].folderId) ??
       folders.find(item => item.parentId === barId && item.title.trim().toLowerCase() === group.toLowerCase());
     const ids = folder ? getFolderAndDescendantIds(folders, folder.id) : new Set<string>();
-    return { folder, ids, profiles: new Map<string, Bookmark>(), domainCounts: new Map<string, number>() };
+    return { folder, ids, profiles: new Map<string, Bookmark>() };
   }
   const groups = { art: findGroup('art'), artH: findGroup('artH') };
+  const artistFolderIds = new Set([...groups.art.ids, ...groups.artH.ids]);
+  const domainCounts = new Map<string, number>();
   const profiles = new Map<string, Bookmark>();
   const profileGroups = new Map<string, ArtistGroup>();
   const profileUrls = new Set<string>();
@@ -78,7 +102,6 @@ export function artistSources(bookmarks: Bookmark[], folders: FolderNode[], barI
     if (!item.httpOrigin || !item.domain || item.isDead) continue;
     const group = groups.artH.ids.has(item.folderId) ? 'artH' : groups.art.ids.has(item.folderId) ? 'art' : null;
     if (group && !item.notArtist) {
-      const { domainCounts } = groups[group];
       groups[group].profiles.set(item.id, item);
       profileGroups.set(item.id, group);
       profiles.set(item.id, item);
@@ -97,14 +120,72 @@ export function artistSources(bookmarks: Bookmark[], folders: FolderNode[], barI
       if (!byUrl.has(item.url)) byUrl.set(item.url, item);
     }
   }
-  return { groups, profiles, profileGroups, profileUrls, other, byUrl };
+  return { groups, artistFolderIds, profiles, profileGroups, profileUrls, other, byUrl, domainCounts };
 }
 
 export type ArtistSources = ReturnType<typeof artistSources>;
 
-function orderDomains(domains: string[], order: ArtistCatalog['domainOrder'], counts: Map<string, number>) {
-  if (order === 'manual') return domains;
-  return [...domains].sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0));
+export const primaryDomainLimit = 10;
+
+export function primaryDomainCount(catalog: OfficialDomains) {
+  return Math.min(catalog.primaryCount ?? primaryDomainLimit, primaryDomainLimit, catalog.domains.length);
+}
+
+function orderDomains(
+  domains: string[], order: ArtistCatalog['domainOrder'], counts: Map<string, number>,
+  selected = primaryDomainLimit, lostHosts?: Set<string>,
+) {
+  const fixed = order === 'primary' ? selected : 0;
+  const rest = domains.slice(fixed);
+  const top = domains.slice(0, fixed).filter(domain => {
+    // A domain that lost its last bookmark yields its place to the strongest
+    // remaining one. Keep configured rules that never had any bookmarks.
+    if (counts.has(domain) || !lostHosts?.size) return true;
+    for (const host of lostHosts) {
+      if (host === domain || host.endsWith('.' + domain)) {
+        rest.push(domain);
+        return false;
+      }
+    }
+    return true;
+  });
+  rest.sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0));
+  return [...top, ...rest];
+}
+
+export function promoteDomain(catalog: ArtistCatalog, domain: string, counts: Map<string, number>): ArtistCatalog {
+  const count = primaryDomainCount(catalog);
+  if (catalog.domains.indexOf(domain) < count) return catalog;
+  if (count >= primaryDomainLimit) throw new Error('Ya hay 10 webs principales. Quita una de las principales antes de agregar otra.');
+  const promoted = [domain, ...catalog.domains.filter(item => item !== domain)];
+  return { ...catalog, domains: orderDomains(promoted, 'primary', counts, count + 1),
+    domainOrder: 'primary', primaryCount: count + 1 };
+}
+
+export function demoteDomain(catalog: ArtistCatalog, domain: string, counts: Map<string, number>): ArtistCatalog {
+  const count = primaryDomainCount(catalog);
+  const index = catalog.domains.indexOf(domain);
+  if (index < 0 || index >= count) return catalog;
+  const domains = [...catalog.domains.filter(item => item !== domain), domain];
+  return { ...catalog, domains: orderDomains(domains, 'primary', counts, count - 1),
+    domainOrder: 'primary', primaryCount: count - 1 };
+}
+
+export function movePrimaryDomain(catalog: ArtistCatalog, domain: string, direction: -1 | 1): ArtistCatalog {
+  const primaryCount = primaryDomainCount(catalog);
+  const index = catalog.domains.indexOf(domain);
+  const target = index + direction;
+  if (index < 0 || index >= primaryCount || target < 0 || target >= primaryCount) return catalog;
+  const domains = [...catalog.domains];
+  [domains[index], domains[target]] = [domains[target], domains[index]];
+  return { ...catalog, domains, domainOrder: 'primary', primaryCount };
+}
+
+export function filterOfficialDomains(domains: string[], query: string, primaryCount = primaryDomainLimit) {
+  const filter = query.trim().toLowerCase();
+  // Position and eligibility belong to the entire shared list, even on a filtered page.
+  return domains.map((domain, index) => ({ domain, rank: index + 1, principal: index < primaryCount }))
+    .filter(item => item.domain.includes(filter));
 }
 
 // Older catalogs only stored the list. Keep the order if it differs from
@@ -115,7 +196,7 @@ function previousOrder(domains: string[], profiles: Map<string, Bookmark>, pendi
     if (!pending.has(item.id)) original.add(item.domain!);
   }
   return original.size === domains.length && [...original].every((host, i) => host === domains[i])
-    ? 'count' : 'manual';
+    ? 'count' : 'primary';
 }
 
 function reference({ id, title, url }: BookmarkRef): BookmarkRef {
@@ -124,9 +205,10 @@ function reference({ id, title, url }: BookmarkRef): BookmarkRef {
 
 // Chrome remains the source of truth. An edited profile goes back into the queue.
 // Keep the original references for unchanged rows to avoid rewriting the database.
-function currentRefs(refs: BookmarkRef[], source: Map<string, Bookmark>) {
+function currentRefs(refs: BookmarkRef[], source: Map<string, Bookmark>, lostHosts?: Set<string>) {
   const current = refs.filter(ref => {
     const bookmark = source.get(ref.id);
+    if (lostHosts && !bookmark) lostHosts.add(new URL(ref.url).hostname);
     return bookmark?.url === ref.url && bookmark.title === ref.title;
   });
   return current.length === refs.length ? refs : current;
@@ -167,14 +249,16 @@ function ownersByUrl(artists: Iterable<Artist>) {
 export function indexArtists(saved: ArtistCatalog, source: ArtistSources) {
   const artists = new Map<string, Artist>();
   const official = new Map<string, { artist: Artist; main: boolean }>();
-  let catalog = { ...saved, artists };
+  const seenDomains = new Set<string>();
+  const lostHosts = new Set<string>();
+  let domainOrder = saved.domainOrder === 'manual' ? 'primary' : saved.domainOrder;
 
   function indexGroup(group: ArtistGroup) {
-    const { profiles, domainCounts } = source.groups[group];
+    const { profiles, folder } = source.groups[group];
+    const missing = folder ? lostHosts : undefined;
     const settings = groupSettings(saved, group);
     const pending = new Map(profiles);
-    const review = currentRefs(settings.review, profiles);
-    const seenDomains = new Set<string>();
+    const review = currentRefs(settings.review, profiles, missing);
     const namesByUrl = new Map<string, string>();
     function processed(site: BookmarkRef) {
       pending.delete(site.id);
@@ -183,7 +267,9 @@ export function indexArtists(saved: ArtistCatalog, source: ArtistSources) {
     review.forEach(processed);
     for (const artist of saved.artists.values()) {
       if (artistGroup(artist) !== group) continue;
-      const sites = currentRefs(artist.sites, profiles);
+      const sites = currentRefs(artist.sites, profiles, missing);
+      const primaryUrl = artist.primaryUrl && sites.some(site => site.url === artist.primaryUrl)
+        ? artist.primaryUrl : undefined;
       const posts = currentPosts(artist.posts, source);
       // Fill the missing default in older records without replacing custom values.
       const traits = artist.traits.Sexo?.trim() ? artist.traits : { ...artist.traits, Sexo: groupInfo[group].sex };
@@ -191,38 +277,69 @@ export function indexArtists(saved: ArtistCatalog, source: ArtistSources) {
         processed(site);
         namesByUrl.set(site.url, artist.name);
       }
-      artists.set(artist.id, sites === artist.sites && posts === artist.posts && traits === artist.traits
-        ? artist : { ...artist, sites, posts, traits });
+      artists.set(artist.id, sites === artist.sites && posts === artist.posts && traits === artist.traits &&
+        primaryUrl === artist.primaryUrl ? artist : { ...artist, sites, posts, traits, primaryUrl });
     }
-    const domainOrder = settings.domainOrder ?? previousOrder(settings.domains, profiles, pending);
-    const domains = orderDomains(settings.domains, domainOrder, domainCounts);
-    catalog = changeSettings(catalog, group, { review, domainOrder, domains });
-    return { pending: Array.from(pending.values()), seenDomains, namesByUrl, domainCounts };
+    if (group === 'art') domainOrder ??= previousOrder(saved.domains, profiles, pending);
+    return { pending: Array.from(pending.values()), namesByUrl, review };
   }
 
   const groups = { art: indexGroup('art'), artH: indexGroup('artH') };
-  const reviewIds = new Set([...catalog.review, ...groupSettings(catalog, 'artH').review].map(site => site.id));
+  // Retain up to ten priorities from the old lists, then rank by live counts.
+  const men = groupSettings(saved, 'artH');
+  const legacy = saved.men?.domains ?? [];
+  const preferMen = saved.men?.domainOrder === 'manual' && domainOrder !== 'primary';
+  if (preferMen) domainOrder = 'primary';
+  const shared = new Set(preferMen ? [...legacy, ...saved.domains] : [...saved.domains, ...legacy]);
+  const domains = orderDomains([...shared], domainOrder, source.domainCounts, saved.primaryCount, lostHosts);
+  const catalog: ArtistCatalog = {
+    ...saved, artists, domains, domainOrder, review: groups.art.review,
+    men: { fields: men.fields, review: groups.artH.review, excludedNames: men.excludedNames },
+  };
+  const reviewIds = new Set([...groups.art.review, ...groups.artH.review].map(site => site.id));
   for (const artist of artists.values()) {
     if (!artist.sites.length) continue;
-    const { domains } = groupSettings(catalog, artistGroup(artist));
     const primary = officialSites(artist, source.profiles, domains)[0];
-    for (const site of artist.sites) official.set(site.id, { artist, main: site.url === primary.url });
+    for (const site of artist.sites) official.set(site.id, { artist, main: site.id === primary.id });
   }
-  return { catalog, owners: ownersByUrl(artists.values()), official, reviewIds, groups };
+  return { catalog, owners: ownersByUrl(artists.values()), official, reviewIds, groups, source, seenDomains };
 }
 
 // The index only contains live references. Persist the edits, not the effects
 // of a temporarily unavailable folder or the defaults shown on legacy cards.
 export function catalogForWrite(saved: ArtistCatalog, indexed: ArtistCatalog, next: ArtistCatalog): ArtistCatalog {
   const artists = new Map(next.artists);
-  for (const [id, artist] of saved.artists) {
-    if (indexed.artists.get(id) === next.artists.get(id)) artists.set(id, artist);
+  // A moved or edited bookmark can have a new owner while its old reference
+  // is hidden from the live index. Never restore that ID to its former owner.
+  const assigned = new Set<string>();
+  for (const [id, artist] of next.artists) {
+    if (indexed.artists.get(id)?.sites !== artist.sites) {
+      for (const site of artist.sites) assigned.add(site.id);
+    }
   }
-  const settingsChanged = next.domains !== indexed.domains || next.domainOrder !== indexed.domainOrder ||
-    next.fields !== indexed.fields || next.review !== indexed.review;
-  const { fields, domains, domainOrder, review } = settingsChanged ? next : saved;
-  const men = indexed.men === next.men ? saved.men : next.men;
-  return { revision: saved.revision, artists, fields, domains, domainOrder, review, men };
+  for (const group of artistGroups) {
+    const { review } = groupSettings(next, group);
+    if (review !== groupSettings(indexed, group).review) {
+      for (const site of review) assigned.add(site.id);
+    }
+  }
+  function retained(refs: BookmarkRef[]) {
+    return assigned.size && refs.some(site => assigned.has(site.id))
+      ? refs.filter(site => !assigned.has(site.id)) : refs;
+  }
+  for (const [id, artist] of saved.artists) {
+    if (indexed.artists.get(id) !== next.artists.get(id)) continue;
+    const sites = retained(artist.sites);
+    if (sites === artist.sites) artists.set(id, artist);
+    else {
+      const primaryUrl = sites.some(site => site.url === artist.primaryUrl) ? artist.primaryUrl : undefined;
+      artists.set(id, { ...artist, sites, primaryUrl });
+    }
+  }
+  const review = next.review === indexed.review ? retained(saved.review) : next.review;
+  const men = next.men && { ...next.men, review: saved.men && next.men.review === indexed.men?.review
+    ? retained(saved.men.review) : next.men.review };
+  return { ...next, revision: saved.revision, artists, review, men };
 }
 
 export function officialDomain(input: string) {
@@ -243,15 +360,24 @@ function priority(domain: string, domains: string[]) {
   return rank < 0 ? domains.length : rank;
 }
 
-// The first live site is the parent, all other links belong to that same artist.
-// Deriving the order prevents conflicting primary flags after a priority change.
+// Store one URL per artist. If it is no longer live the shared ranking wins.
+export function setArtistPrimary(catalog: ArtistCatalog, id: string, url: string) {
+  const artist = catalog.artists.get(id);
+  if (!artist?.sites.some(site => site.url === url)) throw new Error('La web ya no pertenece a este artista.');
+  if (artist.primaryUrl === url) return catalog;
+  const artists = new Map(catalog.artists);
+  artists.set(id, { ...artist, primaryUrl: url });
+  return { ...catalog, artists };
+}
+
 export function officialSites(artist: Artist, profiles: Map<string, Bookmark>, domains: string[]) {
   const unique = new Map<string, Bookmark>();
   for (const site of artist.sites) {
     const item = profiles.get(site.id);
     if (item && !unique.has(item.url)) unique.set(item.url, item);
   }
-  return Array.from(unique.values()).sort((a, b) => priority(a.domain!, domains) - priority(b.domain!, domains));
+  const rank = (item: Bookmark) => item.url === artist.primaryUrl ? -1 : priority(item.domain!, domains);
+  return Array.from(unique.values()).sort((a, b) => rank(a) - rank(b));
 }
 
 function assign(artists: Map<string, Artist>, sites: BookmarkRef[], name: string, group: ArtistGroup) {
@@ -260,22 +386,100 @@ function assign(artists: Map<string, Artist>, sites: BookmarkRef[], name: string
   artists.set(id, { ...artist, sites: [...artist.sites, ...sites] });
 }
 
-export function formArtists(index: ReturnType<typeof indexArtists>, limit: number, group: ArtistGroup = 'art') {
+type ArtistIndex = ReturnType<typeof indexArtists>;
+
+function includeDomains(index: ArtistIndex, items: Bookmark[]) {
+  const domains = [...index.catalog.domains];
+  for (const item of items) {
+    const domain = item.domain!;
+    if (!index.seenDomains.has(domain) && priority(domain, domains) === domains.length) domains.push(domain);
+  }
+  return orderDomains(domains, index.catalog.domainOrder, index.source.domainCounts, index.catalog.primaryCount);
+}
+
+export function formArtists(index: ArtistIndex, limit: number, scope: ArtistScope = 'art') {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('NumArt debe ser un entero positivo.');
-  const { catalog } = index;
-  const { pending, seenDomains, domainCounts, namesByUrl } = index.groups[group];
+  let { catalog } = index;
+  let unresolved = 0;
+  const processed: Bookmark[] = [];
+  for (const group of groupsInScope(scope)) {
+    const { pending, namesByUrl } = index.groups[group];
+    const batch = pending.slice(0, limit - processed.length);
+    if (!batch.length) continue;
+    const resolve = profileResolver(catalog, group);
+    const result = processProfiles(catalog, group, batch,
+      item => namesByUrl.get(item.url) ?? resolve(item));
+    catalog = result.catalog;
+    unresolved += result.unresolved;
+    for (const item of batch) processed.push(item);
+  }
+  return {
+    catalog: { ...catalog, domains: includeDomains(index, processed) },
+    processed: processed.length, created: catalog.artists.size - index.catalog.artists.size, unresolved,
+  };
+}
+
+// The index checks every live profile ID, including copies of the same URL.
+// Register unprocessed bookmarks first, then use the newly known names to
+// revisit unresolved profiles. A clean audit must not cause another write.
+export function reconcileArtistProfiles(index: ArtistIndex): ArtistCatalog {
+  const total = artistGroups.reduce((sum, group) => sum + index.groups[group].pending.length, 0);
+  let catalog = total ? formArtists(index, total, 'all').catalog : index.catalog;
+  for (const group of artistGroups) {
+    const { review } = groupSettings(catalog, group);
+    if (!review.length) continue;
+    const { namesByUrl } = index.groups[group];
+    const profiles = index.source.groups[group].profiles;
+    const missing = review.filter(site => !index.official.has(site.id)).map(site => profiles.get(site.id)!);
+    const resolve = profileResolver(catalog, group);
+    const result = processProfiles(changeSettings(catalog, group, { review: [] }), group, missing,
+      item => namesByUrl.get(item.url) ?? resolve(item));
+    if (result.unresolved < review.length) catalog = result.catalog;
+  }
+  return catalog;
+}
+
+function excludedKeys(catalog: ArtistCatalog, group: ArtistGroup) {
+  return new Set(groupSettings(catalog, group).excludedNames?.map(artistKey));
+}
+
+// A profile needs one owner, unlike a post. Prefer the extracted identity
+// over incidental mentions, and leave conflicting matches for review.
+function profileResolver(catalog: ArtistCatalog, group: ArtistGroup) {
+  const excluded = excludedKeys(catalog, group);
+  const active = [...catalog.artists.values()].filter(a => a.sites.length && artistGroup(a) === group);
+  const match = postMatcher(active);
+  return (item: Bookmark) => {
+    const name = extractArtistName(item, excluded);
+    if (name && catalog.artists.has(artistId(name, group))) return name;
+    const matches = match(item);
+    if (!matches.size) return name;
+    if (matches.size > 1) return null;
+    const [known] = matches;
+    // A first name alone should not absorb a more specific full name.
+    const text = normalizeText(known.name);
+    if (name && !text.includes(' ') && normalizeText(name).startsWith(text + ' ')) return name;
+    return known.name;
+  };
+}
+
+function processProfiles(
+  catalog: ArtistCatalog, group: ArtistGroup, batch: Bookmark[], resolve: (item: Bookmark) => string | null,
+) {
   const settings = groupSettings(catalog, group);
   const artists = new Map(catalog.artists);
   const review = [...settings.review];
-  const domains = [...settings.domains];
-  const batch = pending.slice(0, limit);
   const batchNames = new Map<string, string>();
+  const additions = new Map<string, BookmarkRef[]>();
+  function add(name: string, site: BookmarkRef) {
+    const sites = additions.get(name) ?? [];
+    sites.push(site);
+    additions.set(name, sites);
+  }
   for (const item of batch) {
-    const domain = item.domain!;
-    if (!seenDomains.has(domain) && priority(domain, domains) === domains.length) domains.push(domain);
-    const name = namesByUrl.get(item.url) ?? batchNames.get(item.url) ?? extractArtistName(item);
+    const name = batchNames.get(item.url) ?? resolve(item);
     if (name) {
-      assign(artists, [reference(item)], name, group);
+      add(name, reference(item));
       batchNames.set(item.url, name);
     } else review.push(reference(item));
   }
@@ -284,19 +488,27 @@ export function formArtists(index: ReturnType<typeof indexArtists>, limit: numbe
   let unresolved = 0;
   for (const [i, site] of review.entries()) {
     const name = batchNames.get(site.url);
-    if (name) assign(artists, [site], name, group);
+    if (name) add(name, site);
     else {
       remaining.push(site);
       if (i >= settings.review.length) unresolved++;
     }
   }
+  for (const [name, sites] of additions) assign(artists, sites, name, group);
   return {
-    catalog: changeSettings({ ...catalog, artists }, group, {
-      domains: orderDomains(domains, settings.domainOrder, domainCounts), review: remaining,
-    }),
+    catalog: changeSettings({ ...catalog, artists }, group, { review: remaining }),
     processed: batch.length, created: artists.size - catalog.artists.size,
     unresolved,
   };
+}
+
+function checkedArtistId(catalog: ArtistCatalog, group: ArtistGroup, name: string) {
+  const id = artistId(name, group);
+  if (!id) throw new Error('Escribe un nombre para el artista.');
+  if (excludedKeys(catalog, group).has(artistKey(name))) {
+    throw new Error('Este nombre está descartado. Puedes volver a permitirlo en «Nombres descartados».');
+  }
+  return id;
 }
 
 export function assignProfile(
@@ -304,31 +516,67 @@ export function assignProfile(
 ) {
   if (from) group = artistGroup(from);
   const { review } = groupSettings(catalog, group);
-  const id = artistId(name, group);
-  if (!id) throw new Error('Escribe un nombre para el artista.');
+  checkedArtistId(catalog, group, name);
   const artists = new Map(catalog.artists);
   const matching = (from?.sites ?? review).filter(item => item.url === site.url);
   if (from) {
     const sites = from.sites.filter(item => item.url !== site.url);
-    if (!sites.length && !artists.has(id)) {
+    if (!sites.length) {
       return updateArtist(catalog, { ...from, name: name.trim() });
     }
-    artists.set(from.id, { ...from, sites });
+    artists.set(from.id, { ...from, sites, primaryUrl: from.primaryUrl === site.url ? undefined : from.primaryUrl });
   }
   assign(artists, matching, name.trim(), group);
   return changeSettings({ ...catalog, artists }, group, { review: review.filter(item => item.url !== site.url) });
 }
 
 export function updateArtist(catalog: ArtistCatalog, artist: Artist) {
-  const id = artistId(artist.name, artistGroup(artist));
-  if (!id) throw new Error('Escribe un nombre para el artista.');
-  if (id !== artist.id && catalog.artists.has(id)) {
-    throw new Error('Ese artista ya existe. Reasigna sus webs desde el listado de webs oficiales.');
+  const id = checkedArtistId(catalog, artistGroup(artist), artist.name);
+  const target = catalog.artists.get(id);
+  if (target && id !== artist.id) {
+    const traits = { ...artist.traits };
+    for (const [key, value] of Object.entries(target.traits)) {
+      if (value.trim()) traits[key] = value;
+    }
+    // Keep every Chrome ID for progress, but just one post per URL.
+    const sites = new Map([...target.sites, ...artist.sites].map(site => [site.id, site]));
+    const posts = new Map(target.posts.map(post => [post.url, post]));
+    for (const post of artist.posts) {
+      if (post.manual || !posts.has(post.url)) posts.set(post.url, post);
+    }
+    const primaryUrl = target.sites.some(site => site.url === target.primaryUrl) ? target.primaryUrl : artist.primaryUrl;
+    artist = { ...artist, traits, primaryUrl, sites: [...sites.values()], posts: [...posts.values()] };
   }
   const artists = new Map(catalog.artists);
   artists.delete(artist.id);
   artists.set(id, { ...artist, id });
   return { ...catalog, artists };
+}
+
+// A correction is additive. Only unassigned profiles from this folder are
+// eligible, while a post can belong to several artists from either folder.
+export async function editArtist(index: ArtistIndex, artist: Artist) {
+  const { catalog, source } = index;
+  const next = updateArtist(catalog, artist);
+  if (artist.name === catalog.artists.get(artist.id)?.name) return next;
+
+  const group = artistGroup(artist);
+  const updated = next.artists.get(artistId(artist.name, group))!;
+  const { namesByUrl, pending, review } = index.groups[group];
+  const resolve = profileResolver(next, group);
+  const urls = new Set(updated.sites.map(site => site.url));
+  const candidates = [...pending, ...review.map(site => source.profiles.get(site.id)!)];
+  for (const [i, item] of candidates.entries()) {
+    if (i && i % 500 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+    if (namesByUrl.has(item.url) || urls.has(item.url)) continue;
+    if (artistId(resolve(item) ?? '', group) === updated.id) urls.add(item.url);
+  }
+  const found = candidates.filter(item => urls.has(item.url));
+  const posts = await findArtistPosts(updated, source, true);
+  next.artists.set(updated.id, { ...updated, sites: [...updated.sites, ...found.map(reference)], posts });
+  if (!found.length) return next;
+  next.domains = includeDomains(index, found);
+  return changeSettings(next, group, { review: review.filter(site => !urls.has(site.url)) });
 }
 
 export function matchesArtist(artist: Artist, query: string, filters: Record<string, string>) {
@@ -338,9 +586,9 @@ export function matchesArtist(artist: Artist, query: string, filters: Record<str
     Object.entries(filters).every(([key, value]) => !value || artist.traits[key] === value);
 }
 
-export async function findArtistPosts(artist: Artist, source: ArtistSources) {
+export async function findArtistPosts(artist: Artist, source: ArtistSources, keepExisting = false) {
   const matches = postMatcher([artist]);
-  const posts = currentPosts(artist.posts, source).filter(post => post.manual);
+  const posts = currentPosts(artist.posts, source).filter(post => keepExisting || post.manual);
   const urls = new Set(posts.map(post => post.url));
   let visited = 0;
   for (const item of source.other.values()) {
@@ -369,13 +617,47 @@ export function addPostArtists(
   return changed ? { ...catalog, artists } : catalog;
 }
 
-// Search results can mention several artists. Preserve previously linked posts
-// outside this search and add each new URL once per artist.
-export async function linkSearchPosts(
+// The rejected label is not a reason to change the type of any bookmark.
+// Resolve its profiles first so new names can also match the released posts.
+export async function rejectArtist(index: ArtistIndex, artist: Artist) {
+  const { catalog, source } = index;
+  const group = artistGroup(artist);
+  const artists = new Map(catalog.artists);
+  artists.delete(artist.id);
+  const excludedNames = [...(groupSettings(catalog, group).excludedNames ?? []), artist.name];
+  const next = changeSettings({ ...catalog, artists }, group, { excludedNames });
+  const urls = new Set(artist.sites.map(site => site.url));
+  const duplicates = index.groups[group].pending.filter(item => urls.has(item.url));
+  const sites = [...artist.sites.map(site => source.profiles.get(site.id)!), ...duplicates];
+  const batch = processProfiles(next, group, sites, profileResolver(next, group));
+  if (!artist.posts.length) return { ...batch, linkedPosts: 0 };
+
+  // Include all copies because their titles and categories can differ.
+  const released = new Set(artist.posts.map(post => post.url));
+  const posts: Bookmark[] = [];
+  for (const item of source.other.values()) {
+    if (released.has(item.url)) posts.push(item);
+  }
+  const { links, catalog: relinked } = (await discoverPosts(posts, batch.catalog, source, { recheck: true }))!;
+  const linkedPosts = new Set(posts.filter(post => links.has(post.id)).map(post => post.url)).size;
+  return { ...batch, catalog: relinked, linkedPosts };
+}
+
+// Ordinary Library searches skip known URLs. When a name is rejected we
+// explicitly revisit them, retaining all other owners and their manual links.
+export function linkSearchPosts(
   items: Bookmark[], catalog: ArtistCatalog, source: ArtistSources, signal: AbortSignal,
-  known = ownersByUrl(catalog.artists.values()),
+  known?: Map<string, Artist[]>,
 ) {
-  if (signal.aborted) return null;
+  return discoverPosts(items, catalog, source, { signal, known });
+}
+
+async function discoverPosts(
+  items: Bookmark[], catalog: ArtistCatalog, source: ArtistSources,
+  { signal, known = ownersByUrl(catalog.artists.values()), recheck = false }:
+    { signal?: AbortSignal; known?: Map<string, Artist[]>; recheck?: boolean },
+) {
+  if (signal?.aborted) return null;
   const active = Array.from(catalog.artists.values()).filter(artist => artist.sites.length);
   const links = new Map<string, Artist[]>();
   if (!active.length) return { links, catalog };
@@ -386,12 +668,12 @@ export async function linkSearchPosts(
 
   for (let i = 0; i < items.length; i++) {
     if (i && i % 300 === 0) await new Promise(resolve => setTimeout(resolve, 0));
-    if (signal.aborted) return null;
+    if (signal?.aborted) return null;
     const item = items[i];
     if (!canAssignPost(item, source)) continue;
-    if (known.has(item.url)) continue;
+    if (!recheck && known.has(item.url)) continue;
     match ??= postMatcher(active);
-    const owners = discovered.get(item.url) ?? new Set<Artist>();
+    const owners = discovered.get(item.url) ?? new Set(known.get(item.url));
     for (const artist of match(item)) {
       if (owners.has(artist)) continue;
       owners.add(artist);
@@ -406,10 +688,10 @@ export async function linkSearchPosts(
   // for every occurrence, including those earlier in the result list.
   for (const item of items) {
     if (!canAssignPost(item, source)) continue;
-    const existing = known.get(item.url);
     const owners = discovered.get(item.url);
-    if (existing) links.set(item.id, existing);
-    else if (owners) links.set(item.id, [...owners].sort((a, b) => a.name.localeCompare(b.name, 'es')));
+    const existing = known.get(item.url);
+    if (owners) links.set(item.id, [...owners].sort((a, b) => a.name.localeCompare(b.name, 'es')));
+    else if (existing) links.set(item.id, existing);
   }
 
   if (!additions.size) return { links, catalog };
