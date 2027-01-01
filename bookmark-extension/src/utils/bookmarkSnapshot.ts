@@ -18,7 +18,6 @@ const mergeStoredMetadata = (
       bookmark.categories = stored.categories ?? bookmark.categories;
       bookmark.favoriteType = stored.favoriteType ?? bookmark.favoriteType;
       bookmark.contentType = stored.contentType ?? bookmark.contentType;
-      if (stored.notArtist) bookmark.notArtist = true;
       bookmark.rating = stored.rating ?? bookmark.rating;
     }
     bookmark.isDead = deadFolderIds.has(bookmark.folderId);

@@ -513,15 +513,15 @@ test('the audit recovers legacy reviews with explicit name parameters and numeri
   assert.equal(syncProfiles(items, next), next);
 });
 
-test('automatic registration covers both trees, ignores exclusions and has no manual batch limit', () => {
+test('automatic registration covers both trees and has no manual batch limit', () => {
   const more = Array.from({ length: 60 }, (_, i) =>
     bookmark('dup' + i, 'Ana López', 'https://third.test/profile/' + i, 'sub'));
   const items = [...profiles, ...men, ...more,
-    { ...men[0], id: 'dead', isDead: true }, { ...profiles[0], id: 'excluded', notArtist: true },
+    { ...men[0], id: 'dead', isDead: true }, { ...profiles[0], id: 'included' },
     { ...profiles[1], id: 'outside', folderId: 'bar' }];
   const saved = syncProfiles(items);
   const index = indexArtists(saved, artistSources(items, bothFolders, 'bar'));
-  assert.equal(index.official.size, items.length - 3);
+  assert.equal(index.official.size, items.length - 2);
   assert.equal(index.official.get('m2').artist.id, 'h:leoperez');
   assert.equal(index.official.get('c').artist.id, 'leoperez');
   assert.equal(index.official.get('dup59').artist.id, 'analopez');
@@ -665,7 +665,7 @@ test('artH batches share official priorities while keeping same names, progress 
   assert.equal(index.catalog.men.domains, undefined);
   assert.equal(index.official.get('m2').main, false);
   assert.equal(index.official.get('m1').main, true);
-  assert.equal(index.official.get('b').main, true);
+  assert.equal(index.official.get('a').artist.id, 'analopez');
   assert.equal(index.catalog.artists.get('leoperez').sites.length, 1);
   assert.equal(index.catalog.artists.get('h:leoperez').sites.length, 2);
   assert.equal(directoryRows(index.catalog, all.profiles, 'art').length, 2);
@@ -760,7 +760,7 @@ test('renaming either group preserves sites, traits, manual links and the origin
   assert.equal(profiles[0].title, 'Ana López (@ana) • Fotos');
 });
 
-test('reclassified favorites leave the queues, promote the next site and hide artists with no sites', () => {
+test('changing favorite types does not exclude artist profiles', () => {
   const post = bookmark('p', 'Entrevista', 'https://posts.test/1', 'bar');
   const pending = bookmark('new', 'Otro', 'https://red.test/new');
   const unknown = bookmark('x', 'Sin título', 'https://page.test/profile/123');
@@ -769,19 +769,19 @@ test('reclassified favorites leave the queues, promote the next site and hide ar
   const initial = formArtists(indexArtists(emptyCatalog(), all), 4).catalog;
   const saved = addPostArtists(initial, all, post, ['analopez', 'leoperez']);
   const change = ids => artistSources(items.map(item => ids.includes(item.id)
-    ? { ...item, contentType: 'Video', notArtist: true } : item), folders, 'bar');
+    ? { ...item, contentType: 'Video' } : item), folders, 'bar');
   const source = change(['a', 'x', 'new']);
   const index = indexArtists(saved, source);
-  assert.equal(index.official.has('a'), false);
-  assert.equal(index.official.get('b').main, true);
-  assert.equal(index.groups.art.pending.length, 0);
-  assert.equal(index.catalog.review.length, 0);
-  assert.equal(source.domainCounts.get('red.test'), 1);
-  assert.equal(source.other.get('a').contentType, 'Video');
-  assert.equal(formArtists(index, 10).processed, 0);
-  const excluded = indexArtists(saved, change(['a', 'b']));
-  assert.deepEqual(excluded.owners.get(post.url).map(artist => artist.id), ['leoperez']);
-  assert.equal(indexArtists(saved, all).official.get('a').main, true);
+  assert.equal(index.official.has('a'), true);
+  assert.equal(index.official.get('b').artist.id, 'analopez');
+  assert.equal(index.groups.art.pending.length, 1);
+  assert.equal(index.catalog.review.length, 1);
+  assert.equal(source.domainCounts.get('red.test'), 3);
+  assert.equal(source.groups.art.profiles.get('a').contentType, 'Video');
+  assert.equal(formArtists(index, 10).processed, 1);
+  const stillIncluded = indexArtists(saved, change(['a', 'b']));
+  assert.deepEqual(stillIncluded.owners.get(post.url).map(artist => artist.id).sort(), ['analopez', 'leoperez']);
+  assert.equal(indexArtists(saved, all).official.get('a').artist.id, 'analopez');
 });
 
 test('migrates both official lists once, combines counts and applies changes in both directories and Library', () => {

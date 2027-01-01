@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useAppSelector } from '../store/hooks';
+import { useAppDispatch, useAppSelector } from '../store/hooks';
+import { fetchTreeAndBookmarks } from '../store/bookmarkSlice';
 import { useArtistAudit } from './useArtistAudit';
 import { CatalogConflict, catalogUpdates, readCatalog, writeCatalog } from '../utils/artistDatabase';
+import { loadBookmarks } from '../utils/chromeStorage';
+import { loadBookmarkSnapshot } from '../utils/bookmarkSnapshot';
 import {
   artistGroup, artistGroups, artistId, artistSources, catalogForWrite, createArtistsFromReviewedProfiles,
-  editArtist, emptyCatalog, indexArtists, refreshArtistDetails,
-  reconcileArtistProfiles, rejectArtist, type Artist, type ArtistCatalog,
+  clearArtistCatalog, editArtist, emptyCatalog, indexArtists, refreshArtistDetails,
+  rejectArtist, type Artist, type ArtistCatalog,
 } from '../utils/artists';
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -21,21 +24,19 @@ function linkedArtist() {
 }
 
 export function useArtistCatalog(notify: (text: string) => void) {
-  const { bookmarks, folders, rootFolderId, loading, treeRequest, error } = useAppSelector(state => state.bookmarks);
+  const dispatch = useAppDispatch();
+  const { bookmarks, folders, rootFolderId, loading, error } = useAppSelector(state => state.bookmarks);
   const [selected, setSelected] = useState(linkedArtist);
   const [saved, setSaved] = useState<ArtistCatalog | null>(null);
   const [saving, setSaving] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const [failure, setFailure] = useState('');
   const [version, setVersion] = useState(0);
-  const { status: audit, running: auditing } = useArtistAudit(version);
-  const checked = !!audit;
+  const { status: audit, running: auditing, run: runAudit } = useArtistAudit(version);
   const source = useMemo(() => artistSources(bookmarks, folders, rootFolderId), [bookmarks, folders, rootFolderId]);
   const index = useMemo(() => indexArtists(saved ?? emptyCatalog(), source), [saved, source]);
   const { catalog } = index;
-  const automatic = useMemo(() => saved && checked && !loading && !treeRequest && !error
-    ? reconcileArtistProfiles(index) : catalog, [saved, checked, loading, treeRequest, error, index, catalog]);
-  const registering = automatic !== catalog && !failure;
+  const registering = false;
   const available = artistGroups.some(group => source.groups[group].folder);
   const artist = selected ? catalog.artists.get(selected) : null;
   const active = artist?.sites.length ? artist : null;
@@ -102,12 +103,6 @@ export function useArtistCatalog(notify: (text: string) => void) {
     }
   }, [saved, catalog, saving, selected, select]);
 
-  // Cover existing catalogs as soon as the manager opens, including profiles
-  // restored via metadata instead of a Chrome bookmark event.
-  useEffect(() => {
-    if (registering && !saving) void save(() => automatic, undefined, true);
-  }, [registering, saving, automatic, save]);
-
   const saveArtist = useCallback(async (artist: Artist) => {
     const id = artistId(artist.name, artistGroup(artist));
     const merged = id !== artist.id && catalog.artists.has(id);
@@ -134,30 +129,47 @@ export function useArtistCatalog(notify: (text: string) => void) {
   const processReviewed = useCallback(() => save(() => createArtistsFromReviewedProfiles(index)), [index, save]);
 
   const searchPosts = useCallback(async (artist?: Artist) => {
-    if (!artist) setAssigning(true);
-    let summary = '';
-    const ok = await save(async () => {
-      const { catalog, totals } = await refreshArtistDetails(index, artist);
-      if (!artist) {
-        const profiles = totals.artists === 1 ? '1 ficha' : `${totals.artists} fichas`;
-        const sites = totals.sites === 1 ? '1 web oficial' : `${totals.sites} webs oficiales`;
-        const videos = totals.videoLinks === 1 ? '1 vínculo a video' : `${totals.videoLinks} vínculos a videos`;
-        summary = `Búsqueda terminada · ${profiles} · ${sites} · ${videos}`;
-      }
-      return catalog;
-    });
-    if (!artist) {
+    if (artist) return save(() => refreshArtistDetails(index, artist).then(result => result.catalog));
+    setAssigning(true);
+    try {
+      const auditResult = await runAudit();
+      if (auditResult.error) return false;
+      await dispatch(fetchTreeAndBookmarks({ silent: true })).unwrap();
+      await loadBookmarks();
+      const snapshot = await loadBookmarkSnapshot();
+      const latest = await readCatalog();
+      const freshSource = artistSources(snapshot.bookmarks, snapshot.folders, snapshot.rootId);
+      const freshIndex = indexArtists(latest, freshSource);
+      const result = await refreshArtistDetails(freshIndex);
+      const next = result.catalog === freshIndex.catalog
+        ? latest
+        : await writeCatalog(latest, catalogForWrite(latest, freshIndex.catalog, result.catalog));
+      setSaved(next);
+      const profiles = result.totals.artists === 1 ? '1 ficha' : `${result.totals.artists} fichas`;
+      const sites = result.totals.sites === 1 ? '1 web oficial' : `${result.totals.sites} webs oficiales`;
+      const videos = result.totals.videoLinks === 1 ? '1 vínculo a video' : `${result.totals.videoLinks} vínculos a videos`;
+      notify(`Búsqueda terminada · ${profiles} · ${sites} · ${videos}`);
+      return true;
+    } catch (err) {
+      setFailure(message(err));
+      return false;
+    } finally {
       setAssigning(false);
-      if (ok) notify(summary);
     }
-    return ok;
-  }, [index, save, notify]);
+  }, [dispatch, index, notify, runAudit, save]);
+
+  const resetArtists = useCallback(async () => {
+    if (!saved || saving || !window.confirm(
+      '¿Limpiar todas las fichas de artistas, webs, posts y revisiones? Las prioridades y reglas se conservarán.',
+    )) return false;
+    return save(() => clearArtistCatalog(catalog));
+  }, [catalog, save, saved, saving]);
 
   return useMemo(() => ({
     index, source, active, select, failure, audit, auditing, dismissError: () => setFailure(''), ready: !!saved,
-    reload, controls: { catalog, saving: saving || registering, save, saveArtist, reject, processReviewed, searchPosts, assigning },
+    reload, controls: { catalog, saving: saving || registering, save, saveArtist, reject, processReviewed, searchPosts, resetArtists, assigning },
     available, canMatch: !!saved && !!audit && !saving && !registering && !failure && !loading && !error && available,
     reportError: setFailure,
   }), [index, source, active, select, failure, audit, auditing, saved, catalog, saving, registering, reload, save, saveArtist,
-    reject, processReviewed, searchPosts, assigning, available, loading, error]);
+    reject, processReviewed, searchPosts, resetArtists, assigning, available, loading, error]);
 }

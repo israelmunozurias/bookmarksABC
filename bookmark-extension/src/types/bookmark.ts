@@ -14,7 +14,6 @@ export interface Bookmark {
   favoriteType: "manual" | "auto";
   isDead: boolean;
   contentType: string;
-  notArtist?: boolean;
   rating: number;
 }
 
@@ -24,7 +23,6 @@ export interface BookmarkMetadata {
   categories?: string[];
   favoriteType?: "manual" | "auto";
   contentType?: string;
-  notArtist?: boolean;
   rating?: number;
 }
 

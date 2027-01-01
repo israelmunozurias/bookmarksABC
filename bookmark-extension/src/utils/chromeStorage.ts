@@ -62,6 +62,8 @@ export const loadBookmarks = async (): Promise<BookmarkMetadata[]> => {
     ) {
       hasLegacyFields = true;
     }
+    // Remove the retired exclusion flag from older metadata records.
+    if ('notArtist' in item) hasLegacyFields = true;
 
     const metadata: BookmarkMetadata = { id: item.id };
     if (typeof item.isViewed === 'boolean') metadata.isViewed = item.isViewed;
@@ -74,7 +76,6 @@ export const loadBookmarks = async (): Promise<BookmarkMetadata[]> => {
       metadata.favoriteType = item.favoriteType;
     }
     if (typeof item.contentType === 'string') metadata.contentType = item.contentType;
-    if (item.notArtist === true) metadata.notArtist = true;
     if (
       typeof item.rating === 'number' &&
       Number.isInteger(item.rating) &&

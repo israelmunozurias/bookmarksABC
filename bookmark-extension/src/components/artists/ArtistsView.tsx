@@ -22,10 +22,9 @@ interface Props {
 export default function ArtistsView({ cards, query, clearQuery }: Props) {
   const { loading, error, pageSize } = useAppSelector(state => state.bookmarks);
   const { index, source, controls, failure, audit, auditing, dismissError, ready, active } = cards.directory;
-  const { catalog, assigning, searchPosts } = controls;
+  const { catalog, assigning, searchPosts, resetArtists } = controls;
   const [scope, setScope] = useState<ArtistScope>('art');
   const groups = useMemo(() => groupsInScope(scope), [scope]);
-  const profiles = scope === 'all' ? source.profiles : source.groups[scope].profiles;
   const pending = artistGroups.reduce((sum, group) => sum + index.groups[group].pending.length, 0);
   const review = useMemo(() => artistGroups.flatMap(group => index.groups[group].review), [index]);
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -49,18 +48,22 @@ export default function ArtistsView({ cards, query, clearQuery }: Props) {
       <div className="library-heading">
         <div className="artist-row">
           <h1>Artistas</h1>
-          <span className="artist-source">{groups.map(group => source.groups[group].folder?.title || group).join(' y ')}
-            {' · '}{profiles.size === 1 ? '1 favorito' : `${profiles.size} favoritos`}</span>
         </div>
-        <Button variant="contained" onClick={() => void searchPosts()} disabled={auditing || controls.saving || !source.profiles.size}
-          title="Cargar las webs oficiales y buscar posts para todas las fichas de art y artH"
-          startIcon={assigning ? <CircularProgress size={16} color="inherit" /> : <LinkRounded />}>
-          {assigning ? 'Asignando…' : 'Asignar webs oficiales y videos'}
-        </Button>
+        <div className="artist-row">
+          <Button variant="contained" onClick={() => void searchPosts()} disabled={auditing || controls.saving || !source.profiles.size}
+            title="Cargar las webs oficiales y buscar posts para todas las fichas de art y artH"
+            startIcon={assigning ? <CircularProgress size={16} color="inherit" /> : <LinkRounded />}>
+            {assigning ? 'Asignando…' : 'Asignar webs oficiales y videos'}
+          </Button>
+          <Button variant="outlined" color="error" onClick={() => void resetArtists()}
+            disabled={auditing || controls.saving} title="Borrar las fichas y volver a registrarlas desde cero">
+            Limpiar artistas
+          </Button>
+        </div>
       </div>
       <div className="artist-source" role="status">
         {assigning ? 'Cargando webs oficiales y buscando videos…' : auditing ? 'Revisando perfiles y videos…'
-          : !audit ? 'Comprobando el registro automático…' : audit.error ? 'Revisión automática interrumpida'
+          : !audit ? 'Listado cargado desde la base de datos' : audit.error ? 'Revisión automática interrumpida'
           : `Última revisión automática · ${new Date(audit.checkedAt).toLocaleString('es-MX')}`}
         {' · '}{pending === 1 ? '1 favorito sin procesar' : `${pending} favoritos sin procesar`} en art y artH
       </div>

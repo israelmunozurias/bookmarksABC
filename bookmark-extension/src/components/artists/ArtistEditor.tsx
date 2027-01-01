@@ -88,11 +88,8 @@ export function ArtistEditor({ action, cards, close }: Props) {
                 {types.map(type => <MenuItem key={type} value={type}>{type}</MenuItem>)}
               </TextField>
               <Typography variant="body2" color="text.secondary">
-                {artist && sites.length === artist.sites.length
-                  ? 'La ficha dejará de aparecer y sus posts perderán el enlace a este artista. '
-                  : 'Este favorito dejará de tratarse como perfil. '}
-                {sites.length === 1 ? 'El favorito seguirá en su carpeta.' : 'Los favoritos seguirán en sus carpetas.'}
-                {' '}Puedes volver a elegir Art en Biblioteca.
+                Se cambiará el tipo de favorito. {sites.length === 1 ? 'El favorito seguirá en su carpeta.' : 'Los favoritos seguirán en sus carpetas.'}
+                {' '}La revisión de artistas seguirá tomando en cuenta los favoritos de art y artH.
               </Typography>
             </>
           ) : discard && artist ? (

@@ -65,7 +65,7 @@ test('browsing, recursive search and scan scope use the same collection', () => 
   assert.deepEqual(getScanCandidates([...folder.all, { ...items[0], httpOrigin: null }]), items.slice(0, 2));
 });
 
-test('Library searches skip both artist trees by folder, including reclassified, pending and nested bookmarks', () => {
+test('Library searches skip both artist trees by folder, including pending and nested bookmarks', () => {
   const folders = [
     { id: 'root', title: 'Barra', parentId: null },
     { id: '62150', title: 'Renombrada', parentId: 'root' },
@@ -76,7 +76,7 @@ test('Library searches skip both artist trees by folder, including reclassified,
   ];
   const entries = [
     bookmark('1', '62150', 'women.test', { title: 'Ana' }),
-    bookmark('2', 'nested', 'archive.test', { notArtist: true, categories: ['Ana'] }),
+    bookmark('2', 'nested', 'archive.test', { categories: ['Ana'] }),
     bookmark('3', 'men', 'men.test', { title: 'Ana' }),
     bookmark('4', 'deep', 'men.test', { url: 'https://men.test/ana' }),
     bookmark('5', 'other', 'women.test', { title: 'Ana', contentType: 'Art', url: 'https://women.test/1' }),
@@ -91,7 +91,7 @@ test('Library searches skip both artist trees by folder, including reclassified,
   assert.equal(indexFolder(entries, new Set(['nested']), 'nested', artistFolderIds).all.length, 0);
   assert.deepEqual(indexFolder(entries, ids, 'nested', artistFolderIds, 'browse').direct, [entries[1]]);
   assert.deepEqual(indexFolder(entries, ids, 'root', artistFolderIds, 'browse').domains, search.domains);
-  assert.deepEqual([...profiles.keys()], ['1', '3', '4']);
+  assert.deepEqual([...profiles.keys()], ['1', '2', '3', '4']);
 });
 
 test('sorting preserves the source order and paused progress uses exact IDs', () => {

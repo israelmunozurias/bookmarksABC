@@ -5,7 +5,7 @@ import { loadModule } from './loadModule.mjs';
 const { default: reducer, fetchTreeAndBookmarks, reclassifyArtistSites, updateBookmark, bookmarkRemoved, deleteBookmark } =
   await loadModule('src/store/bookmarkSlice.ts');
 
-test('reclassification survives Chrome reload and other edits, and selecting Art restores just that profile', async t => {
+test('reclassification survives Chrome reload and other edits without excluding artist profiles', async t => {
   const previous = globalThis.chrome;
   t.after(() => { globalThis.chrome = previous; });
   const sites = ['a', 'b'].map(id => ({ id, title: id, parentId: '62150', url: 'https://profile.test/' + id }));
@@ -30,15 +30,15 @@ test('reclassification survives Chrome reload and other edits, and selecting Art
   await run(reclassifyArtistSites({ sites, contentType: 'Video' }));
   assert.equal(writes, 1);
   await run(fetchTreeAndBookmarks());
-  assert.ok(slice.bookmarks.every(item => item.contentType === 'Video' && item.notArtist && item.folderId === '62150'));
+  assert.ok(slice.bookmarks.every(item => item.contentType === 'Video' && !('notArtist' in item) && item.folderId === '62150'));
   assert.equal(slice.bookmarks[0].rating, 3);
   assert.deepEqual(slice.bookmarks[0].categories, ['Cine']);
   await run(updateBookmark({ ...slice.bookmarks[0], rating: 4 }));
   await run(updateBookmark({ ...slice.bookmarks[1], contentType: 'Art' }));
   await run(fetchTreeAndBookmarks());
-  assert.equal(slice.bookmarks[0].notArtist, true);
+  assert.ok(!('notArtist' in slice.bookmarks[0]));
   assert.equal(slice.bookmarks[0].rating, 4);
-  assert.ok(!slice.bookmarks[1].notArtist);
+  assert.ok(!('notArtist' in slice.bookmarks[1]));
   assert.equal(slice.bookmarks[1].contentType, 'Art');
 });
 

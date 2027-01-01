@@ -79,6 +79,20 @@ export function emptyCatalog(): ArtistCatalog {
     ...defaultSettings(), artists: new Map() };
 }
 
+// Start a fresh artist registration while preserving priorities, rules and fields.
+export function clearArtistCatalog(catalog: ArtistCatalog): ArtistCatalog {
+  const men = catalog.men && {
+    ...catalog.men,
+    review: [],
+  };
+  return {
+    ...catalog,
+    artists: new Map(),
+    review: [],
+    men,
+  };
+}
+
 export function groupSettings(catalog: ArtistCatalog, group: ArtistGroup): ArtistSettings {
   return group === 'art' ? catalog : catalog.men ?? defaultSettings();
 }
@@ -106,7 +120,7 @@ export function artistSources(bookmarks: Bookmark[], folders: FolderNode[], barI
   for (const item of bookmarks) {
     if (!item.httpOrigin || !item.domain || item.isDead) continue;
     const group = groups.artH.ids.has(item.folderId) ? 'artH' : groups.art.ids.has(item.folderId) ? 'art' : null;
-    if (group && !item.notArtist) {
+    if (group) {
       groups[group].profiles.set(item.id, item);
       profileGroups.set(item.id, group);
       profiles.set(item.id, item);

@@ -14,7 +14,6 @@ export function useArtistAudit(version: number) {
       return;
     }
     let active = true;
-    setRunning(true);
     const update = (next: ArtistAuditStatus) => {
       if (active) setStatus(previous => previous && previous.checkedAt > next.checkedAt ? previous : next);
     };
@@ -23,18 +22,38 @@ export function useArtistAudit(version: number) {
       if (area === 'local' && report) update(report);
     };
     chrome.storage.onChanged.addListener(changed);
-    // Ask the actual worker for a fresh audit. An old timestamp in storage
-    // cannot tell us whether the installed worker is reachable.
-    chrome.runtime.sendMessage({ type: artistAuditCommand }).then(report => {
-      if (typeof report?.checkedAt === 'number') update(report);
-      else update({ checkedAt: Date.now(), error: unavailable });
-    }).catch(() => update({ checkedAt: Date.now(), error: unavailable }))
-      .finally(() => { if (active) setRunning(false); });
+    void chrome.storage.local.get(artistAuditKey).then(result => {
+      const report = result[artistAuditKey];
+      if (report && typeof report.checkedAt === 'number') update(report);
+    });
     return () => {
       active = false;
       chrome.storage.onChanged.removeListener(changed);
     };
   }, [version]);
 
-  return { status, running };
+  const run = async () => {
+    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
+      const report = { checkedAt: Date.now(), error: unavailable };
+      setStatus(report);
+      return report;
+    }
+    setRunning(true);
+    try {
+      const report = await chrome.runtime.sendMessage({ type: artistAuditCommand });
+      const next = typeof report?.checkedAt === 'number'
+        ? report as ArtistAuditStatus
+        : { checkedAt: Date.now(), error: unavailable };
+      setStatus(previous => previous && previous.checkedAt > next.checkedAt ? previous : next);
+      return next;
+    } catch {
+      const report = { checkedAt: Date.now(), error: unavailable };
+      setStatus(report);
+      return report;
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  return { status, running, run };
 }

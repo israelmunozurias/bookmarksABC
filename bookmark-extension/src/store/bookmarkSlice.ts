@@ -68,7 +68,6 @@ const upsertStoredBookmark = (
     categories: bookmark.categories,
     favoriteType: bookmark.favoriteType,
     contentType: bookmark.contentType,
-    ...(bookmark.notArtist && { notArtist: true }),
     rating: bookmark.rating,
   };
   const index = storedBookmarks.findIndex((item) => item.id === bookmark.id);
@@ -175,9 +174,6 @@ export const updateBookmark = createAsyncThunk(
       const currentBookmark = state.bookmarks.bookmarks.find(
         (item) => item.id === bookmark.id,
       );
-      if (bookmark.contentType === "Art" && bookmark.notArtist) {
-        bookmark = { ...bookmark, notArtist: false };
-      }
       if (!currentBookmark || currentBookmark.title !== bookmark.title) {
         await chrome.bookmarks.update(bookmark.id, { title: bookmark.title });
       }
@@ -208,7 +204,7 @@ export const reclassifyArtistSites = createAsyncThunk(
       }
       const stored = new Map((await loadBookmarks()).map(item => [item.id, item]));
       for (const { id } of current) {
-        stored.set(id, { ...stored.get(id), id, contentType, notArtist: true });
+        stored.set(id, { ...stored.get(id), id, contentType });
       }
       await saveBookmarks([...stored.values()]);
       return { ids: [...targets.keys()], contentType };
@@ -449,7 +445,6 @@ const bookmarkSlice = createSlice({
         for (const item of state.bookmarks) {
           if (!ids.has(item.id)) continue;
           item.contentType = payload.contentType;
-          item.notArtist = true;
         }
       })
       .addCase(addCategoryToBookmark.fulfilled, (state, action) => {
