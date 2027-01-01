@@ -153,6 +153,11 @@ export function ArtistFilters({
 }: FilterProps) {
   const fields = Array.from(new Set(groups.flatMap(group => groupSettings(catalog, group).fields)));
   const [field, setField] = useState<string | null>(null);
+  const [exclusionInput, setExclusionInput] = useState('');
+  const exclusions = catalog.directoryExclusions ?? [];
+  const exclusion = exclusionInput.trim();
+  const excludedAlready = !!exclusion && exclusions.some(value => normalizeText(value) === normalizeText(exclusion));
+  const validExclusion = !!normalizeText(exclusion) && !excludedAlready;
   const name = field?.trim() ?? '';
   const duplicate = fields.some(item => normalizeText(item) === normalizeText(name));
   const valid = /^\p{L}/u.test(name) && !duplicate && !(name in Object.prototype);
@@ -163,8 +168,8 @@ export function ArtistFilters({
           onChange={event => setOrder(event.target.value as ArtistSort)}>
           <MenuItem value="sites">Más webs primero</MenuItem>
           <MenuItem value="sites-asc">Menos webs primero</MenuItem>
-          <MenuItem value="posts">Más posts primero</MenuItem>
-          <MenuItem value="posts-asc">Menos posts primero</MenuItem>
+          <MenuItem value="posts">Más videos primero</MenuItem>
+          <MenuItem value="posts-asc">Menos videos primero</MenuItem>
           <MenuItem value="name">Nombre A–Z</MenuItem>
         </TextField>
         <TextField select label="Sexo" className="artist-sex" size="small" value={scope} disabled={saving}
@@ -172,6 +177,9 @@ export function ArtistFilters({
           {artistGroups.map(group => <MenuItem key={group} value={group}>{groupInfo[group].sex}</MenuItem>)}
           <MenuItem value="all">Todos</MenuItem>
         </TextField>
+        <TextField label="Nombre del artista" className="artist-name-filter" size="small"
+          value={filters.name ?? ''} onChange={event => setFilters({ ...filters, name: event.target.value })}
+          inputProps={{ 'aria-label': 'Filtrar solo por nombre del artista' }} />
         {fields.filter(key => key !== 'Sexo').map(key => {
           const values = new Set(rows.map(({ artist }) => artist.traits[key]).filter(Boolean));
           if (filters.traits[key]) values.add(filters.traits[key]);
@@ -186,6 +194,26 @@ export function ArtistFilters({
         })}
         {field === null && <Button startIcon={<AddRounded />} onClick={() => setField('')}>Agregar característica</Button>}
         {filtered && <Button onClick={clear}>Limpiar filtros</Button>}
+      </div>
+      <div className="artist-exclusions">
+        <form className="artist-row" onSubmit={async event => {
+          event.preventDefault();
+          if (validExclusion && await save(() => ({ ...catalog, directoryExclusions: [...exclusions, exclusion] }))) {
+            setExclusionInput('');
+          }
+        }}>
+          <TextField label="Excluir favoritos que contengan" size="small" value={exclusionInput}
+            onChange={event => setExclusionInput(event.target.value)} disabled={saving}
+            error={excludedAlready} helperText={excludedAlready ? 'Esa cadena ya está en la lista.'
+              : 'Busca en el nombre del artista, títulos, URL y categorías de sus favoritos oficiales.'} />
+          <Button type="submit" variant="outlined" disabled={saving || !validExclusion}>Agregar exclusión</Button>
+        </form>
+        {exclusions.length > 0 && <div className="artist-row" aria-label="Cadenas excluidas">
+          {exclusions.map(value => <Chip key={value} label={value} disabled={saving}
+            title={`Dejar de excluir ${value}`} onDelete={() => void save(() => ({
+              ...catalog, directoryExclusions: exclusions.filter(other => other !== value),
+            }))} />)}
+        </div>}
       </div>
       {field !== null && (
         <form className="artist-row" onSubmit={async event => {

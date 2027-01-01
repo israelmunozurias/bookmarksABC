@@ -15,12 +15,13 @@ import {
   setSearchQuery, setCurrentPage, setPageSize,
 } from '../store/bookmarkSlice';
 import { useBookmarkPreferences } from '../hooks/useBookmarkPreferences';
-import { useArtistCatalog, useLinkSearchPosts } from '../hooks/useArtistCatalog';
+import { useArtistCatalog } from '../hooks/useArtistCatalog';
 import { useLibrary } from '../hooks/useLibrary';
 import { useScan } from '../hooks/useScan';
 import { defaultLibraryFilters, sameLibraryFilters, type Bookmark, type ViewMode, type SortOption } from '../types/bookmark';
 
 const ThumbnailRulesView = lazy(() => import('./ThumbnailRulesView'));
+const ArtistNameRulesView = lazy(() => import('./artists/ArtistNameRulesView'));
 const ArtistsView = lazy(() => import('./artists/ArtistsView'));
 const ArtistDetail = lazy(() => import('./artists/ArtistDetail'));
 const ArtistPicker = lazy(() => import('./artists/ArtistPicker'));
@@ -58,8 +59,6 @@ export default function BookmarkView() {
     bookmarks, folders, currentFolderId, searchQuery, selectedDomain, showUnavailableOnly,
     sortOption, scan, currentPage, pageSize, filters, owners, profiles, official, profileGroups, artistFolderIds,
   });
-  useLinkSearchPosts(directory, section === 'library' && library.filtered && searchText === searchQuery
-    ? library.results : undefined);
   const cards = useMemo(() => ({
     directory, onAddArtist: setAssignTo,
     thumbnailRules: preferences.thumbnailRules, bookmarkTypes: preferences.bookmarkTypes,
@@ -124,10 +123,13 @@ export default function BookmarkView() {
 
   const selectSection = useCallback((section: LibrarySection) => {
     setSection(section);
-    if (section === 'artists') setArtistSearch('');
+    if (section === 'artists') {
+      setArtistSearch('');
+      directory.reload();
+    }
     setDrawerOpen(false);
     if (section === 'library' || section === 'detected') changePage(1);
-  }, [changePage]);
+  }, [changePage, directory.reload]);
 
   async function refresh() {
     setRefreshing(true);
@@ -184,7 +186,7 @@ export default function BookmarkView() {
         onSection={selectSection}
         onNavigate={navigate} />
       <div className="workspace">
-        <LibraryToolbar rules={section === 'rules'} artists={artists} onMenu={() => setDrawerOpen(true)}
+        <LibraryToolbar rules={section === 'rules' || section === 'nameRules'} artists={artists} onMenu={() => setDrawerOpen(true)}
           searchText={artists ? artistSearch : searchText} setSearchText={artists ? setArtistSearch : setSearchText}
           refreshing={refreshing} refresh={refresh} loading={loading}
           checkingDomains={checkingDomains} setCheckingDomains={setCheckingDomains} setDomainError={setDomainError}
@@ -199,6 +201,10 @@ export default function BookmarkView() {
             <Suspense fallback={<CircularProgress aria-label="Cargando reglas" />}>
               <ThumbnailRulesView rules={preferences.thumbnailRules} onSaveRules={preferences.saveRules}
                 storageError={preferences.thumbnailRulesError} />
+            </Suspense>
+          ) : section === 'nameRules' ? (
+            <Suspense fallback={<CircularProgress aria-label="Cargando reglas de nombres" />}>
+              <ArtistNameRulesView directory={directory} />
             </Suspense>
           ) : (
             <>

@@ -7,7 +7,7 @@ import { useAppDispatch } from '../../store/hooks';
 import { moveBookmark } from '../../store/bookmarkSlice';
 import { pendingDestination } from '../../utils/pendingFolder';
 import {
-  artistGroup, artistId, findArtistPosts, groupInfo, groupSettings, officialSites, setArtistPrimary, updateArtist, type Artist,
+  artistGroup, artistId, groupInfo, groupSettings, officialSites, setArtistPrimary, type Artist,
 } from '../../utils/artists';
 import { sortByDate } from '../../utils/library';
 import BookmarkCard, { type CardOptions } from '../BookmarkCard';
@@ -24,7 +24,7 @@ export default function ArtistDetail({ artist, cards, pageSize }: DetailProps) {
   const dispatch = useAppDispatch();
   const [moving, setMoving] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
-  const { source, controls: { catalog, saving, save, saveArtist }, failure: error, select } = cards.directory;
+  const { source, controls: { catalog, saving, save, saveArtist, searchPosts }, failure: error, select } = cards.directory;
   const group = artistGroup(artist, source.profileGroups);
   const fields = groupSettings(catalog, group).fields.filter(key => key !== 'Sexo');
   const { domains } = catalog;
@@ -69,10 +69,7 @@ export default function ArtistDetail({ artist, cards, pageSize }: DetailProps) {
 
   async function search() {
     setSearching(true);
-    setSearched(await save(async () => {
-      const posts = await findArtistPosts(artist, source);
-      return updateArtist(catalog, { ...artist, posts });
-    }));
+    setSearched(await searchPosts(artist));
     setSearching(false);
   }
 

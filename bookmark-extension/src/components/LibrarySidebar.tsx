@@ -3,6 +3,7 @@ import { ButtonBase, Drawer, IconButton, useMediaQuery } from '@mui/material';
 import BookmarksOutlined from '@mui/icons-material/BookmarksOutlined';
 import PeopleOutlineRounded from '@mui/icons-material/PeopleOutlineRounded';
 import PhotoLibraryOutlined from '@mui/icons-material/PhotoLibraryOutlined';
+import TextFieldsRounded from '@mui/icons-material/TextFieldsRounded';
 import LinkOffRounded from '@mui/icons-material/LinkOffRounded';
 import ChevronRightRounded from '@mui/icons-material/ChevronRightRounded';
 import FolderOutlined from '@mui/icons-material/FolderOutlined';
@@ -12,7 +13,7 @@ import { useAppSelector } from '../store/hooks';
 import type { FolderNode } from '../types/bookmark';
 import DriveBackup from './DriveBackup';
 
-export type LibrarySection = 'library' | 'artists' | 'detected' | 'rules';
+export type LibrarySection = 'library' | 'artists' | 'detected' | 'rules' | 'nameRules';
 
 interface SidebarProps {
   open: boolean;
@@ -134,6 +135,9 @@ function LibrarySidebar(props: SidebarProps) {
         <DriveBackup />
         <ButtonBase className="nav-item" aria-current={section === 'rules'} onClick={() => props.onSection('rules')}>
           <PhotoLibraryOutlined />Reglas de miniaturas
+        </ButtonBase>
+        <ButtonBase className="nav-item" aria-current={section === 'nameRules'} onClick={() => props.onSection('nameRules')}>
+          <TextFieldsRounded />Reglas de nombres
         </ButtonBase>
       </div>
     </aside>

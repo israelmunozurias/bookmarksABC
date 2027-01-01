@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAppSelector } from '../store/hooks';
 import { useArtistAudit } from './useArtistAudit';
-import type { Bookmark } from '../types/bookmark';
 import { CatalogConflict, catalogUpdates, readCatalog, writeCatalog } from '../utils/artistDatabase';
 import {
-  artistGroup, artistGroups, artistId, artistSources, catalogForWrite, editArtist, emptyCatalog, indexArtists,
-  linkSearchPosts, reconcileArtistProfiles, rejectArtist, type Artist, type ArtistCatalog,
+  artistGroup, artistGroups, artistId, artistSources, catalogForWrite, createArtistsFromReviewedProfiles,
+  editArtist, emptyCatalog, indexArtists, refreshArtistDetails,
+  reconcileArtistProfiles, rejectArtist, type Artist, type ArtistCatalog,
 } from '../utils/artists';
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -25,9 +25,10 @@ export function useArtistCatalog(notify: (text: string) => void) {
   const [selected, setSelected] = useState(linkedArtist);
   const [saved, setSaved] = useState<ArtistCatalog | null>(null);
   const [saving, setSaving] = useState(false);
+  const [assigning, setAssigning] = useState(false);
   const [failure, setFailure] = useState('');
   const [version, setVersion] = useState(0);
-  const audit = useArtistAudit(version);
+  const { status: audit, running: auditing } = useArtistAudit(version);
   const checked = !!audit;
   const source = useMemo(() => artistSources(bookmarks, folders, rootFolderId), [bookmarks, folders, rootFolderId]);
   const index = useMemo(() => indexArtists(saved ?? emptyCatalog(), source), [saved, source]);
@@ -51,6 +52,7 @@ export function useArtistCatalog(notify: (text: string) => void) {
     }
     setSelected(id);
   }, []);
+  const reload = useCallback(() => setVersion(value => value + 1), []);
 
   useEffect(() => {
     let mounted = true;
@@ -129,29 +131,33 @@ export function useArtistCatalog(notify: (text: string) => void) {
     return ok;
   }, [index, save, notify]);
 
+  const processReviewed = useCallback(() => save(() => createArtistsFromReviewedProfiles(index)), [index, save]);
+
+  const searchPosts = useCallback(async (artist?: Artist) => {
+    if (!artist) setAssigning(true);
+    let summary = '';
+    const ok = await save(async () => {
+      const { catalog, totals } = await refreshArtistDetails(index, artist);
+      if (!artist) {
+        const profiles = totals.artists === 1 ? '1 ficha' : `${totals.artists} fichas`;
+        const sites = totals.sites === 1 ? '1 web oficial' : `${totals.sites} webs oficiales`;
+        const videos = totals.videoLinks === 1 ? '1 vínculo a video' : `${totals.videoLinks} vínculos a videos`;
+        summary = `Búsqueda terminada · ${profiles} · ${sites} · ${videos}`;
+      }
+      return catalog;
+    });
+    if (!artist) {
+      setAssigning(false);
+      if (ok) notify(summary);
+    }
+    return ok;
+  }, [index, save, notify]);
+
   return useMemo(() => ({
-    index, source, active, select, failure, audit, dismissError: () => setFailure(''), ready: !!saved,
-    reload: () => setVersion(value => value + 1), controls: { catalog, saving: saving || registering, save, saveArtist, reject },
+    index, source, active, select, failure, audit, auditing, dismissError: () => setFailure(''), ready: !!saved,
+    reload, controls: { catalog, saving: saving || registering, save, saveArtist, reject, processReviewed, searchPosts, assigning },
     available, canMatch: !!saved && !!audit && !saving && !registering && !failure && !loading && !error && available,
     reportError: setFailure,
-  }), [index, source, active, select, failure, audit, saved, catalog, saving, registering, save, saveArtist, reject, available, loading, error]);
-}
-
-// Discover associations before applying filters that depend on them. The
-// directory index supplies the visible links, also when no search is active.
-export function useLinkSearchPosts(directory: ReturnType<typeof useArtistCatalog>, results?: Bookmark[]) {
-  const { canMatch, controls: { catalog, save }, source, index, reportError } = directory;
-  const last = useRef<{ items: Bookmark[]; revision: number }>();
-  useEffect(() => {
-    if (!results?.length || !canMatch ||
-        (last.current?.items === results && last.current.revision === catalog.revision)) return;
-    const controller = new AbortController();
-    linkSearchPosts(results, catalog, source, controller.signal, index.owners).then(async result => {
-      if (!result || controller.signal.aborted) return;
-      const changed = result.catalog !== catalog;
-      if (changed && !await save(() => result.catalog)) return;
-      last.current = { items: results, revision: catalog.revision + Number(changed) };
-    }).catch(err => { if (!controller.signal.aborted) reportError(message(err)); });
-    return () => controller.abort();
-  }, [results, canMatch, catalog, source, index, save, reportError]);
+  }), [index, source, active, select, failure, audit, auditing, saved, catalog, saving, registering, reload, save, saveArtist,
+    reject, processReviewed, searchPosts, assigning, available, loading, error]);
 }

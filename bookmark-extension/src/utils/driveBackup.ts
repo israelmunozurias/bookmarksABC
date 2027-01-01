@@ -45,7 +45,9 @@ function validateData({ catalog, metadata }: Data) {
     validDomains(catalog.domains) && ['count', 'primary', 'manual', undefined].includes(catalog.domainOrder) &&
     (catalog.primaryCount === undefined || (Number.isInteger(catalog.primaryCount) &&
       catalog.primaryCount >= 0 && catalog.primaryCount <= primaryDomainLimit)) &&
-    validSettings(catalog) && (!catalog.men || (validSettings(catalog.men) && validDomains(catalog.men.domains ?? []))) &&
+    validSettings(catalog) && strings(catalog.directoryExclusions ?? []) &&
+    strings(catalog.nameCleanupRules ?? []) &&
+    (!catalog.men || (validSettings(catalog.men) && validDomains(catalog.men.domains ?? []))) &&
     Array.isArray(catalog.artists) && catalog.artists.every(a => typeof a.id === 'string' &&
       typeof a.name === 'string' && refs(a.sites) && refs(a.posts) && a.traits &&
       Object.values(a.traits).every(value => typeof value === 'string')) &&

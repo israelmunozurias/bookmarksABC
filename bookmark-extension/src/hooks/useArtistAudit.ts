@@ -5,13 +5,16 @@ const unavailable = 'Chrome no confirmó la revisión automática. Recarga la ex
 
 export function useArtistAudit(version: number) {
   const [status, setStatus] = useState<ArtistAuditStatus | null>(null);
+  const [running, setRunning] = useState(false);
 
   useEffect(() => {
     if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
       setStatus({ checkedAt: Date.now(), error: unavailable });
+      setRunning(false);
       return;
     }
     let active = true;
+    setRunning(true);
     const update = (next: ArtistAuditStatus) => {
       if (active) setStatus(previous => previous && previous.checkedAt > next.checkedAt ? previous : next);
     };
@@ -25,12 +28,13 @@ export function useArtistAudit(version: number) {
     chrome.runtime.sendMessage({ type: artistAuditCommand }).then(report => {
       if (typeof report?.checkedAt === 'number') update(report);
       else update({ checkedAt: Date.now(), error: unavailable });
-    }).catch(() => update({ checkedAt: Date.now(), error: unavailable }));
+    }).catch(() => update({ checkedAt: Date.now(), error: unavailable }))
+      .finally(() => { if (active) setRunning(false); });
     return () => {
       active = false;
       chrome.storage.onChanged.removeListener(changed);
     };
   }, [version]);
 
-  return status;
+  return { status, running };
 }

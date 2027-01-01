@@ -28,6 +28,18 @@ function cleanName(text: string) {
     .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').replace(/\s+/g, ' ').trim();
 }
 
+// Manual recovery uses the saved title alone. It deliberately does not inspect
+// the URL or compare the bookmark with existing artist names.
+export function artistNameFromTitle(title: string, id: string) {
+  const parts = title.replace(/https?:\/\/\S+/gi, '').replace(/^\(\d+\)\s*/, '')
+    .split(/\s+[-–—/]\s+|[|•·:»]/)
+    .map(cleanName).filter(part => /\p{L}/u.test(part) && !generic.test(normalizeText(part)));
+  const name = parts.find(part => normalizeText(part).includes(' ')) ?? parts[0];
+  if (name) return name;
+  const fallback = cleanName(title);
+  return `${fallback || 'Artista sin nombre'} ${id}`;
+}
+
 // Prefer a display name to a handle. A profile slug also disambiguates titles
 // that put the site's brand or a page description before the person's name.
 export function extractArtistName(

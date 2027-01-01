@@ -17,6 +17,8 @@ function sample() {
   });
   catalog.domains = ['web.test'];
   catalog.primaryCount = 0;
+  catalog.directoryExclusions = ['HD', 'portal'];
+  catalog.nameCleanupRules = ["'s HD", 'Official'];
   catalog.men = { fields: ['Sexo'], review: [], excludedNames: ['Portal'] };
   const metadata = { ...backupDefaults, bookmarks_data: [{ id: '1', categories: ['Foto'], rating: 4 }] };
   return { format: 'BookmarkABC', version: 1, savedAt: Date.now(), data: backupData(catalog, metadata) };
@@ -25,6 +27,10 @@ function sample() {
 test('Drive JSON preserves links, domain vacancies, settings, metadata and both artist groups', () => {
   const file = sample();
   assert.deepEqual(parseBackup(JSON.stringify(file)), file);
+  const old = sample();
+  delete old.data.catalog.directoryExclusions;
+  delete old.data.catalog.nameCleanupRules;
+  assert.deepEqual(parseBackup(JSON.stringify(old)), old);
   assert.throws(() => parseBackup('{unfinished'), /incompatible/);
   assert.throws(() => parseBackup(JSON.stringify({ ...file, version: 100 })), /incompatible/);
   file.data.catalog.artists[0].sites[0].url = 'invalid';

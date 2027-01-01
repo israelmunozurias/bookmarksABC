@@ -1,5 +1,5 @@
 import { CatalogConflict, readCatalog, writeCatalog } from './artistDatabase';
-import { artistSources, catalogForWrite, indexArtists, reconcileArtistProfiles } from './artists';
+import { artistSources, catalogForWrite, indexArtists, reconcileArtistPosts, reconcileArtistProfiles } from './artists';
 import { loadBookmarkSnapshot } from './bookmarkSnapshot';
 import { artistAuditKey, type ArtistAuditStatus } from '../types/artistAudit';
 
@@ -13,7 +13,8 @@ async function reconcileBookmarks() {
   if (!source.profiles.size) return;
   const saved = await readCatalog();
   const index = indexArtists(saved, source);
-  const next = reconcileArtistProfiles(index);
+  const profiles = reconcileArtistProfiles(index);
+  const next = await reconcileArtistPosts(profiles, source);
   if (next !== index.catalog) {
     await writeCatalog(saved, catalogForWrite(saved, index.catalog, next));
   }

@@ -66,6 +66,13 @@
   color: var(--ink);
 }
 .artist-filters .MuiTextField-root.artist-order { width: 204px; flex-basis: 204px; }
+.artist-filters .MuiTextField-root.artist-name-filter { width: 220px; flex-basis: 220px; }
+.artist-exclusions { display: grid; gap: 10px; margin: 0 0 18px; }
+.artist-exclusions .MuiTextField-root { width: min(100%, 280px); }
+.artist-name-rules { max-width: 760px; }
+.artist-name-rules p { color: var(--muted); }
+.artist-name-rules form { margin: 18px 0; align-items: flex-start; }
+.artist-name-rules .MuiTextField-root { flex: 1 1 260px; max-width: 460px; }
 .artist-filters + form { margin-block: 14px; }
 @media (max-width: 760px) {
   .artist-filters .MuiTextField-root { flex-basis: 128px; }

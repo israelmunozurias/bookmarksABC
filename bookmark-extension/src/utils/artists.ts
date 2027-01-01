@@ -1,6 +1,6 @@
 import type { Bookmark, FolderNode } from '../types/bookmark';
 import { getFolderAndDescendantIds } from './bookmarkUtils';
-import { artistKey, extractArtistName, normalizeText, postMatcher } from './artistNames';
+import { artistKey, artistNameFromTitle, extractArtistName, normalizeText, postMatcher } from './artistNames';
 
 export type BookmarkRef = Pick<Bookmark, 'id' | 'url' | 'title'>;
 export type ArtistPost = BookmarkRef & { manual?: boolean };
@@ -8,6 +8,7 @@ export type ArtistPost = BookmarkRef & { manual?: boolean };
 export const artistGroups = ['art', 'artH'] as const;
 export type ArtistGroup = typeof artistGroups[number];
 export type ArtistScope = ArtistGroup | 'all';
+export const defaultNameCleanupRules = ["'s HD"] as const;
 
 export function groupsInScope(scope: ArtistScope): readonly ArtistGroup[] {
   return scope === 'all' ? artistGroups : [scope];
@@ -62,6 +63,8 @@ interface ArtistSettings {
 export interface ArtistCatalog extends ArtistSettings, OfficialDomains {
   revision: number;
   artists: Map<string, Artist>;
+  directoryExclusions?: string[];
+  nameCleanupRules?: string[];
   // Only older catalogs have a second domain list.
   men?: ArtistSettings & Partial<OfficialDomains>;
 }
@@ -71,7 +74,9 @@ function defaultSettings(): ArtistSettings {
 }
 
 export function emptyCatalog(): ArtistCatalog {
-  return { revision: 0, domains: [], domainOrder: 'count', ...defaultSettings(), artists: new Map() };
+  return { revision: 0, domains: [], domainOrder: 'count', directoryExclusions: [],
+    nameCleanupRules: [...defaultNameCleanupRules],
+    ...defaultSettings(), artists: new Map() };
 }
 
 export function groupSettings(catalog: ArtistCatalog, group: ArtistGroup): ArtistSettings {
@@ -371,13 +376,14 @@ export function setArtistPrimary(catalog: ArtistCatalog, id: string, url: string
 }
 
 export function officialSites(artist: Artist, profiles: Map<string, Bookmark>, domains: string[]) {
-  const unique = new Map<string, Bookmark>();
-  for (const site of artist.sites) {
+  // Every favorite needs a place in the artist's profile, even when Chrome
+  // contains two separate bookmarks for the same URL. Only the first is main.
+  const sites = artist.sites.flatMap(site => {
     const item = profiles.get(site.id);
-    if (item && !unique.has(item.url)) unique.set(item.url, item);
-  }
+    return item ? [item] : [];
+  });
   const rank = (item: Bookmark) => item.url === artist.primaryUrl ? -1 : priority(item.domain!, domains);
-  return Array.from(unique.values()).sort((a, b) => rank(a) - rank(b));
+  return sites.sort((a, b) => rank(a) - rank(b));
 }
 
 function assign(artists: Map<string, Artist>, sites: BookmarkRef[], name: string, group: ArtistGroup) {
@@ -435,6 +441,51 @@ export function reconcileArtistProfiles(index: ArtistIndex): ArtistCatalog {
     const result = processProfiles(changeSettings(catalog, group, { review: [] }), group, missing,
       item => namesByUrl.get(item.url) ?? resolve(item));
     if (result.unresolved < review.length) catalog = result.catalog;
+  }
+  return cleanArtistNames(catalog);
+}
+
+function nameCleanupPattern(fragment: string) {
+  const text = fragment.trim();
+  if (!text) return null;
+  const escaped = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/['’]/g, "['’]").replace(/\s+/g, '\\s+');
+  const before = /^[\p{L}\p{N}]/u.test(text) ? '(^|[^\\p{L}\\p{N}])' : '';
+  const after = /[\p{L}\p{N}]$/u.test(text) ? '(?![\\p{L}\\p{N}])' : '';
+  return new RegExp(before + escaped + after, 'giu');
+}
+
+// Every entry to Artists starts a profile audit. Apply the saved literal
+// fragments there to both older records and newly registered favorites.
+export function cleanArtistNames(catalog: ArtistCatalog): ArtistCatalog {
+  let cleaned = catalog;
+  const patterns = [...(catalog.nameCleanupRules ?? defaultNameCleanupRules)]
+    .sort((a, b) => b.length - a.length).map(nameCleanupPattern).filter((item): item is RegExp => !!item);
+  if (!patterns.length) return catalog;
+  for (const artist of catalog.artists.values()) {
+    let name = artist.name;
+    for (const pattern of patterns) {
+      name = name.replace(pattern, (_match, before) => typeof before === 'string' ? before : '');
+    }
+    name = name.replace(/\s+/g, ' ').replace(/^[\s\-–—|:]+|[\s\-–—|:]+$/gu, '').trim();
+    if (name && name !== artist.name) cleaned = updateArtist(cleaned, { ...artist, name }, true);
+  }
+  return cleaned;
+}
+
+// The explicit recovery action assigns every reviewed favorite from its title.
+// It does not run identity matching or inspect the destination website.
+export function createArtistsFromReviewedProfiles(index: ArtistIndex): ArtistCatalog {
+  let catalog = index.catalog;
+  for (const group of artistGroups) {
+    const review = index.groups[group].review;
+    if (!review.length) continue;
+    const artists = new Map(catalog.artists);
+    for (const site of review) {
+      const item = index.source.groups[group].profiles.get(site.id);
+      if (item) assign(artists, [reference(item)], artistNameFromTitle(item.title, item.id), group);
+    }
+    catalog = changeSettings({ ...catalog, artists }, group, { review: [] });
   }
   return catalog;
 }
@@ -530,8 +581,9 @@ export function assignProfile(
   return changeSettings({ ...catalog, artists }, group, { review: review.filter(item => item.url !== site.url) });
 }
 
-export function updateArtist(catalog: ArtistCatalog, artist: Artist) {
-  const id = checkedArtistId(catalog, artistGroup(artist), artist.name);
+export function updateArtist(catalog: ArtistCatalog, artist: Artist, allowExcluded = false) {
+  const id = allowExcluded ? artistId(artist.name, artistGroup(artist))
+    : checkedArtistId(catalog, artistGroup(artist), artist.name);
   const target = catalog.artists.get(id);
   if (target && id !== artist.id) {
     const traits = { ...artist.traits };
@@ -586,19 +638,57 @@ export function matchesArtist(artist: Artist, query: string, filters: Record<str
     Object.entries(filters).every(([key, value]) => !value || artist.traits[key] === value);
 }
 
-export async function findArtistPosts(artist: Artist, source: ArtistSources, keepExisting = false) {
-  const matches = postMatcher([artist]);
-  const posts = currentPosts(artist.posts, source).filter(post => keepExisting || post.manual);
-  const urls = new Set(posts.map(post => post.url));
+// The detail dialog and the directory use the same search. Index all requested
+// names together so a directory search only walks the Library once.
+async function findPostsForArtists(artists: Artist[], source: ArtistSources, keepExisting = false) {
+  const searches = artists.map(artist => {
+    const posts = currentPosts(artist.posts, source).filter(post => keepExisting || post.manual);
+    return { artist, name: artist.name, posts, urls: new Set(posts.map(post => post.url)) };
+  });
+  if (!searches.length) return searches;
+  const matches = postMatcher(searches);
   let visited = 0;
   for (const item of source.other.values()) {
     if (++visited % 500 === 0) await new Promise(resolve => setTimeout(resolve, 0));
-    if (!source.profileUrls.has(item.url) && !urls.has(item.url) && matches(item).size) {
+    if (source.profileUrls.has(item.url)) continue;
+    for (const { posts, urls } of matches(item)) {
+      if (urls.has(item.url)) continue;
       posts.push(reference(item));
       urls.add(item.url);
     }
   }
-  return posts;
+  return searches;
+}
+
+export async function findArtistPosts(artist: Artist, source: ArtistSources, keepExisting = false) {
+  const [result] = await findPostsForArtists([artist], source, keepExisting);
+  return result.posts;
+}
+
+export async function refreshArtistDetails(index: ArtistIndex, selected?: Artist) {
+  const { source } = index;
+  const catalog = selected ? index.catalog : reconcileArtistProfiles(index);
+  const active: Artist[] = [];
+  const totals = { artists: 0, sites: 0, videoLinks: 0 };
+  for (const artist of selected ? [selected] : catalog.artists.values()) {
+    const sites = officialSites(artist, source.profiles, catalog.domains);
+    if (!sites.length) continue;
+    active.push(artist);
+    totals.sites += sites.length;
+  }
+  totals.artists = active.length;
+  let updated: Map<string, Artist> | undefined;
+  for (const { artist, posts } of await findPostsForArtists(active, source)) {
+    totals.videoLinks += posts.length;
+    if (artist.posts.length === posts.length && posts.every((post, i) => {
+      const previous = artist.posts[i];
+      return previous.id === post.id && previous.url === post.url &&
+        previous.title === post.title && previous.manual === post.manual;
+    })) continue;
+    updated ??= new Map(catalog.artists);
+    updated.set(artist.id, { ...artist, posts });
+  }
+  return { catalog: updated ? { ...catalog, artists: updated } : catalog, totals };
 }
 
 export function addPostArtists(
@@ -650,6 +740,13 @@ export function linkSearchPosts(
   known?: Map<string, Artist[]>,
 ) {
   return discoverPosts(items, catalog, source, { signal, known });
+}
+
+// Background audits cover the entire library, including URLs that already
+// belong to another artist. New profiles can reveal another valid owner.
+export async function reconcileArtistPosts(catalog: ArtistCatalog, source: ArtistSources) {
+  const result = await discoverPosts([...source.other.values()], catalog, source, { recheck: true });
+  return result!.catalog;
 }
 
 async function discoverPosts(

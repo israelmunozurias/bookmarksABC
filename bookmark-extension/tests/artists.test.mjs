@@ -3,8 +3,9 @@ import { test } from 'node:test';
 import { loadModule } from './loadModule.mjs';
 
 const {
-  artistSources, catalogForWrite, emptyCatalog, formArtists, groupInfo, groupsInScope, indexArtists, officialDomain, officialSites,
-  reconcileArtistProfiles,
+  artistSources, catalogForWrite, createArtistsFromReviewedProfiles, emptyCatalog, formArtists,
+  groupInfo, groupsInScope, indexArtists, officialDomain, officialSites, cleanArtistNames,
+  refreshArtistDetails, reconcileArtistProfiles, reconcileArtistPosts,
   assignProfile, updateArtist, matchesArtist, findArtistPosts, linkSearchPosts, addPostArtists,
   editArtist, rejectArtist, groupSettings, changeSettings, setArtistPrimary, filterOfficialDomains, promoteDomain,
   demoteDomain, movePrimaryDomain, primaryDomainCount,
@@ -29,6 +30,25 @@ const profiles = [
   bookmark('c', 'Leo Pérez | Perfil', 'https://red.test/leop'),
 ];
 const source = artistSources(profiles, folders, 'bar');
+
+test('background reconciliation links all posts, including already owned URLs and later artists', async () => {
+  const post = bookmark('p', 'Ana López y Leo Pérez', 'https://blog.test/interview', 'bar');
+  const duplicate = { ...post, id: 'copy', title: 'Entrevista de Ana López y Leo Pérez' };
+  const items = [...profiles, post, duplicate];
+  const all = artistSources(items, folders, 'bar');
+  const first = formArtists(indexArtists(emptyCatalog(), all), 1).catalog;
+  const manuallyLinked = addPostArtists(first, all, post, ['analopez']);
+  const expanded = formArtists(indexArtists(manuallyLinked, all), 2).catalog;
+  const linked = await reconcileArtistPosts(expanded, all);
+  assert.deepEqual(indexArtists(linked, all).owners.get(post.url).map(artist => artist.id), ['analopez', 'leoperez']);
+  assert.equal(linked.artists.get('analopez').posts[0].manual, true);
+  assert.equal(linked.artists.get('leoperez').posts.length, 1);
+  assert.equal(await reconcileArtistPosts(linked, all), linked);
+  const another = bookmark('new', 'Leo Pérez', 'https://blog.test/new', 'bar');
+  const refreshed = artistSources([...items, another], folders, 'bar');
+  const next = await reconcileArtistPosts(indexArtists(linked, refreshed).catalog, refreshed);
+  assert.equal(next.artists.get('leoperez').posts.length, 2);
+});
 
 test('finds the exact folder by ID before the path, including descendants and excluding other art folders', () => {
   const other = bookmark('d', 'Iris', 'https://ejemplo.test/iris', 'another');
@@ -74,7 +94,7 @@ test('NumArt bounds each attempt and processed IDs survive reopening and reorder
   assert.equal(formArtists(indexArtists(last.catalog, original), 10).processed, 0);
 });
 
-test('groups across batches, ranks by domain and suppresses duplicate URLs without repeating a batch', () => {
+test('groups across batches and keeps every favorite under one artist', () => {
   const first = formArtists(indexArtists(emptyCatalog(), source), 1);
   const next = formArtists(indexArtists(first.catalog, source), 2);
   const catalog = next.catalog;
@@ -88,7 +108,13 @@ test('groups across batches, ranks by domain and suppresses duplicate URLs witho
   const expanded = artistSources([...profiles, { ...profiles[0], id: 'dup' }], folders, 'bar');
   const more = formArtists(indexArtists({ ...catalog, domains: ['web.test'] }, expanded), 1);
   assert.deepEqual(more.catalog.domains, ['web.test']);
-  assert.equal(officialSites(more.catalog.artists.get('analopez'), expanded.profiles, []).length, 2);
+  assert.deepEqual(officialSites(more.catalog.artists.get('analopez'), expanded.profiles, []).map(site => site.id),
+    ['a', 'b', 'dup']);
+  const listed = directoryRows(more.catalog, expanded.profiles).filter(row => row.artist.id === 'analopez');
+  assert.equal(listed.length, 1);
+  assert.deepEqual(listed[0].sites.map(site => site.id), ['b', 'a', 'dup']);
+  const official = indexArtists(more.catalog, expanded).official;
+  assert.equal(['a', 'b', 'dup'].filter(id => official.get(id).main).length, 1);
   assert.equal(indexArtists(more.catalog, expanded).groups.art.pending.length, 0);
 });
 
@@ -182,6 +208,30 @@ test('a later duplicate with a useful title resolves previous entries without a 
   assert.equal(catalog.artists.get('analopez').sites.length, 2);
 });
 
+test('explicit review recovery creates artists from saved titles without identity matching', () => {
+  const sites = [
+    bookmark('one', 'Red | Ana Vega', 'https://red.test/profile/123'),
+    bookmark('two', 'Ana Vega - Fotos', 'https://web.test/profile/456'),
+    bookmark('three', 'Sin título', 'https://web.test/profile/789'),
+    bookmark('four', 'Ana Vega', 'https://red.test/profile/999', 'men'),
+  ];
+  const all = artistSources(sites, [...folders, { id: 'men', parentId: 'bar', title: 'artH' }], 'bar');
+  const refs = sites.map(({ id, title, url }) => ({ id, title, url }));
+  const saved = { ...emptyCatalog(), review: refs.slice(0, 3), excludedNames: ['Ana Vega'],
+    men: { fields: ['Sexo'], review: [refs[3]] } };
+  const index = indexArtists(saved, all);
+  const result = createArtistsFromReviewedProfiles(index);
+  assert.deepEqual(result.artists.get('anavega').sites.map(site => site.id), ['one', 'two']);
+  assert.equal(result.artists.get('sintitulothree').sites[0].id, 'three');
+  assert.equal(result.artists.get('h:anavega').sites[0].id, 'four');
+  assert.deepEqual(result.review, []);
+  assert.deepEqual(result.men.review, []);
+  assert.equal(result.excludedNames[0], 'Ana Vega');
+  const reopened = indexArtists(structuredClone(catalogForWrite(saved, index.catalog, result)), all);
+  assert.equal(reopened.reviewIds.size, 0);
+  assert.equal(reopened.groups.art.pending.length + reopened.groups.artH.pending.length, 0);
+});
+
 test('official web priority counts art bookmarks and preserves legacy priorities on migration', () => {
   const items = [profiles[1], profiles[0], profiles[2],
     bookmark('d', 'Ada', 'https://cdn.red.test/ada'),
@@ -222,7 +272,7 @@ test('older catalogs retain custom order but switch untouched lists to descendin
 
 test('directory filters include secondary sites, count each artist once per domain and sort by distinct websites or posts', () => {
   const all = artistSources([...profiles,
-    bookmark('d', 'Ana López', 'https://web.test/another'),
+    { ...bookmark('d', 'Ana López', 'https://web.test/another'), categories: ['Colección VIP'] },
     { ...profiles[1], id: 'duplicate' },
     bookmark('e', 'Abel', 'https://third.test/abel'),
   ], folders, 'bar');
@@ -235,11 +285,22 @@ test('directory filters include secondary sites, count each artist once per doma
     { domain: 'red.test', count: 2 }, { domain: 'third.test', count: 1 }, { domain: 'web.test', count: 1 },
   ]);
   assert.equal(listed.items[0].artist.id, 'analopez');
-  assert.equal(listed.items[0].sites.length, 3);
+  assert.equal(listed.items[0].sites.length, 4);
   assert.equal(filterDirectory(rows, '', emptyFilters, 'posts').items[0].artist.id, 'leoperez');
   assert.equal(filterDirectory(rows, '', emptyFilters, 'name').items[0].artist.id, 'abel');
   const secondary = filterDirectory(rows, '', { ...emptyFilters, domain: 'web.test' }, 'sites');
   assert.deepEqual(secondary.items.map(item => item.artist.id), ['analopez']);
+  assert.deepEqual(filterDirectory(rows, '', { ...emptyFilters, name: 'ANA LOPEZ' }, 'name')
+    .items.map(item => item.artist.id), ['analopez']);
+  assert.deepEqual(filterDirectory(rows, '', { ...emptyFilters, name: 'web.test' }, 'name').items, []);
+  assert.deepEqual(filterDirectory(rows, '', emptyFilters, 'name', ['ANA', 'PÉREZ'])
+    .items.map(item => item.artist.id), ['abel']);
+  assert.deepEqual(filterDirectory(rows, '', emptyFilters, 'name', ['web.test'])
+    .items.map(item => item.artist.id), ['abel', 'leoperez']);
+  assert.deepEqual(filterDirectory(rows, '', emptyFilters, 'name', ['Página oficial'])
+    .items.map(item => item.artist.id), ['abel', 'leoperez']);
+  assert.deepEqual(filterDirectory(rows, '', emptyFilters, 'name', ['Coleccion VIP'])
+    .items.map(item => item.artist.id), ['abel', 'leoperez']);
   const combined = { domain: 'red.test', traits: { Técnica: 'Óleo' } };
   assert.deepEqual(filterDirectory(rows, 'pérez', combined, 'sites').items.map(item => item.artist.id), ['leoperez']);
 });
@@ -340,6 +401,96 @@ function syncProfiles(items, saved = emptyCatalog()) {
   const next = reconcileArtistProfiles(index);
   return next === index.catalog ? saved : catalogForWrite(saved, index.catalog, next);
 }
+
+test('directory search loads official sites and gives the same results as searching each detail', async () => {
+  const reviewed = { ...bookmark('r', 'Sin título', 'https://other.test/profile/123', 'nested'),
+    categories: ['Leo Pérez'] };
+  const video = bookmark('v', 'Ana López y Leo Pérez', 'https://videos.test/duo', 'bar');
+  const initial = [profiles[0], reviewed, video];
+  const saved = addPostArtists(syncProfiles(initial), artistSources(initial, bothFolders, 'bar'), video, ['analopez']);
+  const items = [...initial, profiles[1], men[0], { ...video, id: 'copy' },
+    bookmark('v2', 'Ana López y Leo Pérez', 'https://videos.test/encore', 'bar')];
+  const source = artistSources(items, bothFolders, 'bar');
+  const index = indexArtists(saved, source);
+  const { catalog, totals } = await refreshArtistDetails(index);
+  assert.deepEqual(totals, { artists: 2, sites: 4, videoLinks: 4 });
+  const reopened = indexArtists(structuredClone(catalogForWrite(saved, index.catalog, catalog)), source);
+  assert.equal(reopened.official.get('r').artist.id, 'h:leoperez');
+  assert.equal(reopened.official.get('b').artist.id, 'analopez');
+  assert.equal(reopened.catalog.artists.get('analopez').posts[0].manual, true);
+  assert.equal(reopened.owners.get(video.url).length, 2);
+  const repeated = await refreshArtistDetails(reopened);
+  assert.deepEqual(repeated.totals, totals);
+  assert.equal(repeated.catalog, reopened.catalog);
+
+  // The video titles no longer mention either artist. Only Ana's manual link
+  // should survive a fresh search, unlike the additive background audit.
+  const edited = items.map(item => item.folderId === 'bar' ? { ...item, title: 'Entrevista' } : item);
+  const changedSource = artistSources(edited, bothFolders, 'bar');
+  const changed = indexArtists(reopened.catalog, changedSource);
+  const bulk = await refreshArtistDetails(changed);
+  assert.deepEqual(bulk.totals, { artists: 2, sites: 4, videoLinks: 1 });
+  for (const artist of changed.catalog.artists.values()) {
+    const single = await refreshArtistDetails(changed, artist);
+    const result = bulk.catalog.artists.get(artist.id);
+    assert.deepEqual(result.posts, await findArtistPosts(artist, changedSource));
+    assert.deepEqual(result, single.catalog.artists.get(artist.id));
+    assert.deepEqual(result.sites, artist.sites);
+  }
+  const stored = catalogForWrite(reopened.catalog, changed.catalog, bulk.catalog);
+  const refreshed = indexArtists(structuredClone(stored), changedSource);
+  assert.deepEqual(refreshed.owners.get(video.url).map(a => a.id), ['analopez']);
+  assert.equal(refreshed.catalog.artists.get('analopez').posts[0].manual, true);
+  assert.equal(refreshed.owners.size, 1);
+});
+
+test('entering Artists removes the possessive HD suffix and merges existing profiles', () => {
+  const items = [
+    bookmark('old', "Sofie Reyez's HD", 'https://one.test/sofie'),
+    bookmark('base', 'Sofie Reyez', 'https://two.test/sofie'),
+    bookmark('man', 'Leo Vega’s HD', 'https://three.test/leo', 'men'),
+    bookmark('post', 'Entrevista', 'https://blog.test/interview', 'bar'),
+  ];
+  const source = artistSources(items, bothFolders, 'bar');
+  const formed = formArtists(indexArtists(emptyCatalog(), source), 4, 'all').catalog;
+  const linked = { ...addPostArtists(formed, source, items[3], ['sofiereyezshd']),
+    excludedNames: ['Sofie Reyez'] };
+  const index = indexArtists(linked, source);
+  const result = reconcileArtistProfiles(index);
+  assert.equal(result.artists.has('sofiereyezshd'), false);
+  assert.deepEqual(result.artists.get('sofiereyez').sites.map(site => site.id).sort(), ['base', 'old']);
+  assert.equal(result.artists.get('sofiereyez').posts[0].id, 'post');
+  assert.equal(result.artists.get('h:leovega').name, 'Leo Vega');
+  assert.deepEqual(result.excludedNames, ['Sofie Reyez']);
+  assert.equal(cleanArtistNames(result), result);
+  const reopened = indexArtists(structuredClone(catalogForWrite(linked, index.catalog, result)), source);
+  assert.equal(reopened.catalog.artists.get('sofiereyez').sites.length, 2);
+  assert.equal(reopened.catalog.artists.has('sofiereyezshd'), false);
+});
+
+test('saved name rules remove literal fragments and an empty list disables cleanup', () => {
+  const catalog = emptyCatalog();
+  catalog.nameCleanupRules = ['Official', 'HD'];
+  const ref = (id, title) => ({ id, title, url: `https://web.test/${id}` });
+  catalog.artists.set('anavegaofficial', {
+    id: 'anavegaofficial', name: 'Ana Official Vega', traits: {}, sites: [ref('one', 'Ana')], posts: [],
+  });
+  catalog.artists.set('anavega', {
+    id: 'anavega', name: 'Ana Vega', traits: {}, sites: [ref('two', 'Ana')], posts: [],
+  });
+  catalog.artists.set('h:leohd', {
+    id: 'h:leohd', name: 'Leo-HD', traits: {}, sites: [ref('three', 'Leo')], posts: [],
+  });
+  const cleaned = cleanArtistNames(catalog);
+  assert.deepEqual(cleaned.artists.get('anavega').sites.map(site => site.id).sort(), ['one', 'two']);
+  assert.equal(cleaned.artists.get('h:leo').name, 'Leo');
+  assert.equal(cleanArtistNames({ ...catalog, nameCleanupRules: [] }).artists.size, 3);
+  const legacy = { ...emptyCatalog(), artists: new Map([['sofiereyezshd', {
+    id: 'sofiereyezshd', name: "Sofie Reyez's HD", traits: {}, sites: [ref('four', 'Sofie')], posts: [],
+  }]]) };
+  delete legacy.nameCleanupRules;
+  assert.equal(cleanArtistNames(legacy).artists.get('sofiereyez').name, 'Sofie Reyez');
+});
 
 test('the audit recovers legacy reviews with explicit name parameters and numeric profile paths', () => {
   const a = bookmark('param', 'Sin título', 'https://demo.test/?username=rita_luz');
@@ -775,7 +926,7 @@ for (const group of ['art', 'artH']) {
     assert.equal(updated.traits.Piel, 'Destino');
     assert.equal(updated.traits.Años, '30');
     assert.deepEqual(updated.sites.map(s => s.id).sort(), ['dupe', 'old', 'pending', 'review', 'target']);
-    assert.equal(officialSites(updated, all.profiles, stored.domains).length, 4);
+    assert.equal(officialSites(updated, all.profiles, stored.domains).length, 5);
     assert.deepEqual(reopened.groups[group].pending.map(s => s.id), ['other']);
     assert.deepEqual(reopened.groups[otherGroup].pending.map(s => s.id), ['outside']);
     assert.equal(reopened.reviewIds.size, 0);

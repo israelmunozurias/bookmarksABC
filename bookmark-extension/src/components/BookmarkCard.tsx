@@ -15,12 +15,14 @@ import ChevronRightRounded from '@mui/icons-material/ChevronRightRounded';
 import PersonAddAltRounded from '@mui/icons-material/PersonAddAltRounded';
 import PersonOffOutlined from '@mui/icons-material/PersonOffOutlined';
 import LabelOutlined from '@mui/icons-material/LabelOutlined';
+import DriveFileMoveOutlined from '@mui/icons-material/DriveFileMoveOutlined';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
-import { removeCategoryFromBookmark, moveToDeadFolder, updateBookmark } from '../store/bookmarkSlice';
+import { moveBookmark, removeCategoryFromBookmark, moveToDeadFolder, updateBookmark } from '../store/bookmarkSlice';
 import type { Bookmark } from '../types/bookmark';
 import type { useArtistCatalog } from '../hooks/useArtistCatalog';
 import { artistGroup, artistGroups, canAssignPost, groupInfo, type Artist, type ArtistGroup } from '../utils/artists';
 import { bookmarkType } from '../utils/library';
+import { pendingDestination } from '../utils/pendingFolder';
 import type { ThumbnailRule } from '../utils/media/thumbnailRuleUtils';
 import { BookmarkDialog, type DialogKind } from './BookmarkDialog';
 import BookmarkMedia from './BookmarkMedia';
@@ -111,6 +113,7 @@ function BookmarkCard({ bookmark, cards, onDismissDetected, summary, children, o
   const [artistAction, setArtistAction] = useState<ArtistAction | null>(null);
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [movingToPending, setMovingToPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { url, id, rating, isDead, isViewed } = bookmark;
   const title = artist?.name ?? bookmark.title;
@@ -140,6 +143,19 @@ function BookmarkCard({ bookmark, cards, onDismissDetected, summary, children, o
   function renameArtist(item: Artist) {
     setMenu(null);
     setArtistAction({ kind: 'rename', id: item.id });
+  }
+
+  async function moveToPending() {
+    setMovingToPending(true);
+    setError(null);
+    try {
+      const folder = await pendingDestination(bookmark);
+      await dispatch(moveBookmark({ bookmarkId: bookmark.id, folderId: folder.id })).unwrap();
+    } catch (err) {
+      reportError(err);
+    } finally {
+      setMovingToPending(false);
+    }
   }
 
   return (
@@ -200,9 +216,11 @@ function BookmarkCard({ bookmark, cards, onDismissDetected, summary, children, o
           </Select>
         )}
         <span className="tag-source">{summary
-          ? (summary.sites.length === 1 ? '1 web' : `${summary.sites.length} webs`)
+          ? (summary.sites.length === 1 ? '1 Oficial' : `${summary.sites.length} Oficiales`)
           : bookmark.favoriteType === 'auto' ? 'Auto' : 'Manual'}</span>
-        {artist && <span className="tag-source">{artist.posts.length === 1 ? '1 post' : `${artist.posts.length} posts`}</span>}
+        {artist && <span className="tag-source">{summary
+          ? (artist.posts.length === 1 ? '1 Video' : `${artist.posts.length} Videos`)
+          : (artist.posts.length === 1 ? '1 post' : `${artist.posts.length} posts`)}</span>}
         {!picking && bookmark.categories.map(name => {
           const color = categories.find(item => item.name === name)?.color;
           return (
@@ -217,6 +235,11 @@ function BookmarkCard({ bookmark, cards, onDismissDetected, summary, children, o
           </IconButton>
         </Tooltip>}
       </div>
+      {summary && !picking && <Button size="small" variant="outlined" startIcon={<DriveFileMoveOutlined />}
+        sx={{ alignSelf: 'flex-start', mb: 1 }} disabled={movingToPending || controls.saving}
+        onClick={() => void moveToPending()}>
+        {movingToPending ? 'Moviendo…' : 'Mover principal a pending 2'}
+      </Button>}
       {error && <Alert severity="error" onClose={() => setError(null)}>{error}</Alert>}
       {!picking && <div className="bookmark-meta">
         <button className="folder-link" onClick={() => setDialog('move')} title={`Mover de ${bookmarkFolderName}`}>
