@@ -87,7 +87,7 @@ export default function ArtistsView({ cards, query, clearQuery }: Props) {
               {controls.saving ? 'Procesando…' : 'Volver a procesar'}
             </Button>
             <ArtistGrid title="Perfiles de art y artH" size={pageSize} items={review} render={site => (
-              <BookmarkCard key={site.id} bookmark={source.profiles.get(site.id)!} cards={cards} />
+              <BookmarkCard key={site.id} bookmark={source.profiles.get(site.id)!} cards={cards} showMoveToPending />
             )} />
           </div>}
         </details>

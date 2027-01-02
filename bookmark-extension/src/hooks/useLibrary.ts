@@ -53,6 +53,9 @@ export function useLibrary({
   const matching = useMemo(() => filterByArtists(results, filters, owners, official, profileGroups),
     [results, filters, owners, official, profileGroups]);
   const candidates = useMemo(() => getScanCandidates(matching), [matching]);
+  const deadCandidates = useMemo(() => getScanCandidates(bookmarks.filter(item => item.isDead)),
+    [bookmarks]);
+  const deadChecked = useMemo(() => checkedInScope(scan, deadCandidates), [scan, deadCandidates]);
   function scanCandidatesFor(query: string) {
     if (query === searchQuery) return candidates;
     // A scan can start while the first or last keystroke is still debouncing.
@@ -90,7 +93,7 @@ export function useLibrary({
   return {
     folderMenuItems, folderNamesById, subFolders: filtered ? [] : children, filtered, allBookmarkCount,
     results, candidates, scanCandidatesFor, checked, domains, detectedByDomain: detected.byDomain,
-    excludedFolder: scope === 'search' && artistFolderIds.has(currentFolderId),
+    excludedFolder: scope === 'search' && artistFolderIds.has(currentFolderId), deadCandidates, deadChecked,
     unavailableCount, items, pageItems, page, totalPages,
   };
 }

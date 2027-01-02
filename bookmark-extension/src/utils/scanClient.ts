@@ -2,7 +2,8 @@ import { sameLibraryFilters, type Bookmark } from '../types/bookmark';
 import { DEAD_URL_SCAN_PROTOCOL_VERSION, type DeadUrlScanScope } from '../types/deadUrlScan';
 
 type ScanCommand =
-  | { type: 'dead-url-scan/handshake' | 'dead-url-scan/stop' | 'dead-url-scan/reset' }
+  | { type: 'dead-url-scan/handshake' }
+  | { type: 'dead-url-scan/stop' | 'dead-url-scan/reset' }
   | { type: 'dead-url-scan/dismiss'; bookmarkId: string }
   | { type: 'dead-url-scan/start'; bookmarkIds: string[]; scope: DeadUrlScanScope };
 

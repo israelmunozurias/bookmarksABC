@@ -7,6 +7,7 @@ import {
 import { getBackgroundScanErrorMessage, requestScan, sendScanCommand } from '../utils/scanClient';
 
 export function useScan() {
+  const storageKey = DEAD_URL_SCAN_STORAGE_KEY;
   const [scan, setScan] = useState(createEmptyDeadUrlScanState);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -16,10 +17,10 @@ export function useScan() {
     let active = true;
     let receivedChange = false;
     const syncScanState = async () => {
-      const stored = await chrome.storage.local.get(DEAD_URL_SCAN_STORAGE_KEY);
+      const stored = await chrome.storage.local.get(storageKey);
       if (active && !receivedChange) {
         setScan(
-          (stored[DEAD_URL_SCAN_STORAGE_KEY] as DeadUrlScanState | undefined) ??
+          (stored[storageKey] as DeadUrlScanState | undefined) ??
             createEmptyDeadUrlScanState(),
         );
       }
@@ -28,9 +29,9 @@ export function useScan() {
       changes: { [key: string]: chrome.storage.StorageChange },
       areaName: string,
     ) => {
-      if (areaName !== 'local' || !changes[DEAD_URL_SCAN_STORAGE_KEY]) return;
+      if (areaName !== 'local' || !changes[storageKey]) return;
       receivedChange = true;
-      const next = (changes[DEAD_URL_SCAN_STORAGE_KEY].newValue as DeadUrlScanState | undefined)
+      const next = (changes[storageKey].newValue as DeadUrlScanState | undefined)
         ?? createEmptyDeadUrlScanState();
       // Storage clones the results even on progress-only updates. Preserve
       // their identity so React can reuse filtered lists and domain counts.
@@ -57,7 +58,7 @@ export function useScan() {
       active = false;
       chrome.storage.onChanged.removeListener(handleStorageChange);
     };
-  }, []);
+  }, [storageKey]);
 
   const dismiss = useCallback(async (bookmarkId: string) => {
     try {
@@ -86,6 +87,10 @@ export function useScan() {
     scan, busy, error: error || scan.error, setError, dismiss,
     start: (items: Bookmark[], scope: DeadUrlScanScope) => run(() => requestScan(items, scope)),
     stop: () => run(() => sendScanCommand({ type: 'dead-url-scan/stop' })),
+    stopAndReset: () => run(async () => {
+      await sendScanCommand({ type: 'dead-url-scan/stop' });
+      await sendScanCommand({ type: 'dead-url-scan/reset' });
+    }),
     reset: () => run(() => sendScanCommand({ type: 'dead-url-scan/reset' })),
   };
 }

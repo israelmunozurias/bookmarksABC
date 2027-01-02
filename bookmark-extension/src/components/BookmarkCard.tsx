@@ -43,6 +43,7 @@ interface BookmarkCardProps {
   bookmark: Bookmark;
   cards: CardOptions;
   summary?: { artist: Artist; sites: Bookmark[] };
+  showMoveToPending?: boolean;
   children?: ReactNode;
   onPick?: () => void;
   onDismissDetected?: (id: string) => void;
@@ -92,7 +93,7 @@ const formatDate = new Intl.DateTimeFormat('es-MX', {
 });
 const ADD_TYPE = '__add_bookmark_type__';
 
-function BookmarkCard({ bookmark, cards, onDismissDetected, summary, children, onPick }: BookmarkCardProps) {
+function BookmarkCard({ bookmark, cards, onDismissDetected, summary, showMoveToPending, children, onPick }: BookmarkCardProps) {
   const { directory, thumbnailRules, folderMenuItems, bookmarkTypes, onAddBookmarkType } = cards;
   const { index, source, controls, select } = directory;
   const bookmarkFolderName = cards.folderNames.get(bookmark.folderId) || bookmark.folderName || 'Sin carpeta';
@@ -239,6 +240,12 @@ function BookmarkCard({ bookmark, cards, onDismissDetected, summary, children, o
         sx={{ alignSelf: 'flex-start', mb: 1 }} disabled={movingToPending || controls.saving}
         onClick={() => void moveToPending()}>
         {movingToPending ? 'Moviendo…' : 'Mover principal a pending 2'}
+      </Button>}
+      {showMoveToPending && !picking && <Button size="small" variant="outlined" startIcon={<DriveFileMoveOutlined />}
+        sx={{ alignSelf: 'flex-start', mb: 1 }} disabled={movingToPending || controls.saving}
+        title="Mover este favorito a Barra de favoritos/pending 2"
+        onClick={() => void moveToPending()}>
+        {movingToPending ? 'Moviendo…' : 'Mover a pending 2'}
       </Button>}
       {error && <Alert severity="error" onClose={() => setError(null)}>{error}</Alert>}
       {!picking && <div className="bookmark-meta">

@@ -344,6 +344,34 @@ export const moveBookmarksToDeadFolder = createAsyncThunk(
   },
 );
 
+export const moveBookmarksToFolder = createAsyncThunk(
+  "bookmarks/moveBookmarksToFolder",
+  async ({ bookmarkIds, folderId }: { bookmarkIds: string[]; folderId: string }, { getState, rejectWithValue }) => {
+    try {
+      const state = getState() as { bookmarks: BookmarkState };
+      const byId = new Map(state.bookmarks.bookmarks.map(bookmark => [bookmark.id, bookmark]));
+      const tree = await chrome.bookmarks.getTree();
+      const folders = getAllFolders(tree);
+      const destination = folders.find(folder => folder.id === folderId);
+      if (!destination) throw new Error("No se encontró la carpeta de destino.");
+      const movedBookmarks: Bookmark[] = [];
+      const failedIds: string[] = [];
+      await runWithConcurrency([...new Set(bookmarkIds)], 10, async id => {
+        const bookmark = byId.get(id);
+        if (!bookmark) { failedIds.push(id); return; }
+        try {
+          await chrome.bookmarks.move(id, { parentId: folderId });
+          movedBookmarks.push({ ...bookmark, folderId, folderName: destination.title,
+            isDead: getDeadFolderIds(folders).has(folderId) });
+        } catch { failedIds.push(id); }
+      });
+      return { movedBookmarks, failedIds, folders: getAllFolders(await chrome.bookmarks.getTree()) };
+    } catch (error) {
+      return rejectWithValue(error instanceof Error ? error.message : "No se pudieron mover los favoritos.");
+    }
+  },
+);
+
 export const moveBookmark = createAsyncThunk(
   "bookmarks/moveBookmark",
   async (
@@ -466,6 +494,11 @@ const bookmarkSlice = createSlice({
             isDead: true,
           };
         });
+      })
+      .addCase(moveBookmarksToFolder.fulfilled, (state, action) => {
+        state.folders = action.payload.folders;
+        const moved = new Map(action.payload.movedBookmarks.map(bookmark => [bookmark.id, bookmark]));
+        state.bookmarks = state.bookmarks.map(bookmark => moved.get(bookmark.id) ?? bookmark);
       })
       .addCase(moveToDeadFolder.fulfilled, (state, action) => {
         state.folders = action.payload.folders;

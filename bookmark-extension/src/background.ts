@@ -147,10 +147,10 @@ function launchScan(state: DeadUrlScanState, pending: ReturnType<typeof buildSca
 
 async function startScan(bookmarkIds: string[], scope: DeadUrlScanScope) {
   await activeScan?.stop();
-  const state = await readScanState();
-  if (state.status === "complete") {
-    throw new Error("Reinicia la búsqueda antes de iniciar otro escaneo.");
-  }
+  let state = await readScanState();
+  // Starting a new scan after completion is a fresh run.
+  // Paused scans still resume from their completed IDs.
+  if (state.status === "complete") state = createEmptyDeadUrlScanState();
   const pending = await prepareQueue(state, bookmarkIds);
   state.scope = scope;
   state.error = null;
@@ -190,11 +190,11 @@ async function dismissBookmark(id: string) {
 async function recoverScan() {
   if (activeScan) return;
   const state = await readScanState();
-  if (state.status !== "running" || !state.scope) {
-    await chrome.alarms.clear(DEAD_URL_SCAN_ALARM_NAME);
+  if (state.status === "running" && state.scope) {
+    await startScan(state.bookmarkIds, state.scope);
     return;
   }
-  await startScan(state.bookmarkIds, state.scope);
+  await chrome.alarms.clear(DEAD_URL_SCAN_ALARM_NAME);
 }
 
 const checkArtists = createArtistSync(auditArtists);

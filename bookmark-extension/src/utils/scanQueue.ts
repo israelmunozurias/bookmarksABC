@@ -24,7 +24,9 @@ export function buildScanQueue(
     const node = stack.pop()!;
     if (!node.url) {
       if (node.children && !isDeadFolder(node.title)) {
-        for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]);
+        for (let i = node.children.length - 1; i >= 0; i--) {
+          stack.push(node.children[i]);
+        }
       }
       continue;
     }

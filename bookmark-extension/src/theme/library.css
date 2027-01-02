@@ -104,6 +104,7 @@
 }
 .library-tools { flex: 1; min-width: 0; max-width: 1680px; margin-inline: auto; }
 .toolbar-actions { flex: none; margin-left: auto; }
+.view-actions { display: flex; align-items: center; gap: 12px; margin: 12px 0 4px; }
 .app-bar .search { flex: 1; max-width: 620px; min-width: 150px; }
 .search .MuiOutlinedInput-root {
   background: #f6f7fa;
@@ -141,6 +142,14 @@
   gap: 12px;
 }
 .library-heading { margin: 8px 0 20px; }
+.heading-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  margin-left: auto;
+}
+.detected-heading-actions { max-width: min(720px, 70%); }
 .library h1 { margin: 0; font-size: clamp(26px, 2.4vw, 34px); letter-spacing: -0.045em; line-height: 1.25; overflow-wrap: anywhere; }
 .library h2 {
   display: flex;
@@ -209,6 +218,28 @@
 .scan-detail, .scan-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--muted); }
 .scan-detail strong { color: #4837af; }
 .scan-panel .MuiLinearProgress-root { flex: 1 0 100%; border-radius: 10px; height: 5px; }
+.detected-scan-controls {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
+  margin: 0 0 14px;
+}
+.detected-heading-actions .detected-scan-controls { margin: 0; }
+.detected-heading-actions .view-actions { margin: 0; }
+.detected-scan-controls .view-actions { flex-wrap: wrap; margin-top: 0; }
+.library .detected-scan-controls .scan-panel {
+  justify-content: flex-end;
+  align-items: flex-start;
+  flex-direction: column;
+  max-width: 100%;
+  margin: 0;
+}
+.detected-scan-controls .scan-actions { justify-content: flex-start; }
+.detected-scan-controls .scan-panel .MuiLinearProgress-root { width: 100%; flex: none; }
 .empty-state {
   min-height: 220px;
   display: grid;
@@ -309,6 +340,14 @@
 }
 .bookmark-filters .MuiTextField-root { min-width: 0; width: 158px; }
 .bookmark-filters .artist-query { flex: 1 1 200px; max-width: 340px; }
+.bookmark-filters .refresh-filter {
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  background: white;
+}
 .bookmark-artists .MuiButton-root { padding: 2px 6px; font-size: 12px; }
 .bookmark-artists .MuiButton-startIcon { margin-right: 5px; }
 .bookmark-artists .MuiButton-startIcon > svg { font-size: 16px; }

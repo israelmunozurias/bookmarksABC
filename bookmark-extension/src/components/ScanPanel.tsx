@@ -41,7 +41,7 @@ export function ScanPanel({ scan, disabled, detectedOnly, atScope, count, reset,
         )}
         {detectedOnly && count > 0 && (
           <Button size="small" color="warning" startIcon={<DriveFileMoveOutlined />}
-            disabled={disabled || running} onClick={move}>Mover a Caídos ({count})</Button>
+            disabled={disabled || running} onClick={move}>Mover seleccionados ({count})</Button>
         )}
         {!running && (total > 0 || detected > 0 || scan.status === 'complete') &&
           <Button size="small" startIcon={<RestartAltRounded />} onClick={reset} disabled={disabled}>Reiniciar búsqueda</Button>}

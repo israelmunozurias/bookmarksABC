@@ -12,6 +12,8 @@ import SortRounded from '@mui/icons-material/SortRounded';
 import RefreshRounded from '@mui/icons-material/RefreshRounded';
 import RadarRounded from '@mui/icons-material/RadarRounded';
 import StopRounded from '@mui/icons-material/StopRounded';
+import PauseRounded from '@mui/icons-material/PauseRounded';
+import PlayArrowRounded from '@mui/icons-material/PlayArrowRounded';
 import ExpandMoreRounded from '@mui/icons-material/ExpandMoreRounded';
 import { DomainCheck } from './DomainCheck';
 import { defaultLibraryFilters, sameLibraryFilters, type LibraryFilters, type SortOption, type ViewMode } from '../types/bookmark';
@@ -19,6 +21,7 @@ import { defaultLibraryFilters, sameLibraryFilters, type LibraryFilters, type So
 interface ToolbarProps {
   rules: boolean;
   artists: boolean;
+  detected?: boolean;
   onMenu: () => void;
   searchText: string;
   setSearchText: (value: string) => void;
@@ -34,12 +37,16 @@ interface ToolbarProps {
   busy: boolean;
   count: number;
   checked: number;
+  paused?: boolean;
+  onPause?: () => void;
+  onContinue?: () => void;
+  onStop?: () => void;
 }
 
 export function LibraryToolbar(props: ToolbarProps) {
   const input = useRef<HTMLInputElement>(null);
   const compact = useMediaQuery('(max-width: 1100px)');
-  const { rules, searchText, setSearchText, running, checked, count } = props;
+  const { rules, searchText, setSearchText } = props;
   const searchLabel = props.artists ? 'Buscar por artista o URL' : 'Buscar por título, URL o categoría';
   useEffect(() => {
     if (rules) return;
@@ -54,14 +61,12 @@ export function LibraryToolbar(props: ToolbarProps) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [rules]);
 
-  const label = running ? 'Detener escaneo' : checked ? 'Reanudar escaneo' : 'Iniciar escaneo';
   return (
     <header className="app-bar" data-rules={rules} data-artists={props.artists}>
       <IconButton className="mobile-menu" aria-label="Abrir menú" onClick={props.onMenu}>
         <MenuRounded />
       </IconButton>
-      {rules && <span className="section-name">Configuración</span>}
-      <div className="library-tools" hidden={rules}>
+      <div className="library-tools">
         <TextField className="search" size="small" inputRef={input} value={searchText}
           onChange={event => setSearchText(event.target.value)}
           onKeyDown={event => { if (event.key === 'Escape') setSearchText(''); }}
@@ -77,28 +82,49 @@ export function LibraryToolbar(props: ToolbarProps) {
               : <kbd>/</kbd>,
           }}
         />
-        <div className="toolbar-actions">
-          <Tooltip title="Actualizar favoritos">
-            <IconButton size="small" aria-label="Actualizar favoritos"
-              onClick={props.refresh} disabled={props.refreshing || props.loading}>
-              {props.refreshing ? <CircularProgress size={18} /> : <RefreshRounded />}
-            </IconButton>
-          </Tooltip>
-          {!props.artists && <DomainCheck checking={props.checkingDomains}
-            onChecking={props.setCheckingDomains} onError={props.setDomainError}
-            disabled={running || props.loading || props.busy} />}
-          {!props.artists && !props.complete && (
-            <Button variant="contained" color={running ? 'error' : 'primary'}
-              startIcon={running ? <StopRounded /> : <RadarRounded />}
-              onClick={props.onScan}
-              disabled={props.busy || (!running && (props.checkingDomains || props.loading || !count))}
-              title="Revisar enlaces en la carpeta y sus subcarpetas con los filtros actuales">
-              {label}{!running && <span className="scan-count">{checked ? `${checked}/${count}` : count}</span>}
-            </Button>
-          )}
-        </div>
       </div>
     </header>
+  );
+}
+
+export function LibraryActions(props: Pick<ToolbarProps, 'refresh' | 'refreshing' | 'loading' | 'checkingDomains' |
+  'setCheckingDomains' | 'setDomainError' | 'onScan' | 'running' | 'complete' | 'busy' | 'count' | 'checked' | 'detected' |
+  'paused' | 'onPause' | 'onContinue' | 'onStop'>) {
+  const label = props.detected ? 'Escanear caídos'
+    : props.complete ? 'Escanear de nuevo'
+    : props.checked ? 'Reanudar escaneo'
+    : 'Iniciar escaneo';
+  return (
+    <div className="view-actions" aria-label="Acciones de la vista">
+      <DomainCheck checking={props.checkingDomains} onChecking={props.setCheckingDomains}
+        onError={props.setDomainError} disabled={props.running || props.loading || props.busy} />
+      {props.running ? (
+        <>
+          <Button variant="outlined" startIcon={<PauseRounded />} onClick={props.onPause} disabled={props.busy || !props.onPause}>
+            Pausar
+          </Button>
+          <Button variant="contained" color="error" startIcon={<StopRounded />} onClick={props.onStop} disabled={props.busy || !props.onStop}>
+            Parar escaneo
+          </Button>
+        </>
+      ) : props.paused ? (
+        <>
+          <Button variant="contained" startIcon={<PlayArrowRounded />} onClick={props.onContinue} disabled={props.busy || props.loading || props.checkingDomains || !props.onContinue}>
+            Continuar
+          </Button>
+          <Button variant="outlined" color="error" startIcon={<StopRounded />} onClick={props.onStop} disabled={props.busy || !props.onStop}>
+            Parar escaneo
+          </Button>
+        </>
+      ) : (
+        <Button variant="contained" color="primary"
+          startIcon={<RadarRounded />} onClick={props.onScan}
+          disabled={props.busy || props.checkingDomains || props.loading || (!props.detected && !props.count)}
+          title="Revisar enlaces con los filtros actuales">
+          {label}<span className="scan-count">{props.checked ? `${props.checked}/${props.count}` : props.count}</span>
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -138,9 +164,12 @@ interface FilterProps {
   filters: LibraryFilters;
   types: string[];
   change: (filters: LibraryFilters) => void;
+  refresh: () => void;
+  refreshing: boolean;
+  loading: boolean;
 }
 
-export function BookmarkFilters({ filters, types, change }: FilterProps) {
+export function BookmarkFilters({ filters, types, change, refresh, refreshing, loading }: FilterProps) {
   return (
     <div className="bookmark-filters" role="group" aria-label="Filtros de favoritos">
       <TextField select label="Artistas" size="small" value={filters.association}
@@ -173,6 +202,12 @@ export function BookmarkFilters({ filters, types, change }: FilterProps) {
         <MenuItem value="manual">Manual</MenuItem>
         <MenuItem value="auto">Auto</MenuItem>
       </TextField>
+      <Tooltip title="Actualizar favoritos">
+        <IconButton className="refresh-filter" size="small" aria-label="Actualizar favoritos" onClick={refresh}
+          disabled={refreshing || loading}>
+          {refreshing ? <CircularProgress size={18} /> : <RefreshRounded />}
+        </IconButton>
+      </Tooltip>
       {!sameLibraryFilters(filters) && <Button onClick={() => change(defaultLibraryFilters)}>Limpiar filtros</Button>}
     </div>
   );

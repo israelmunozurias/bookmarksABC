@@ -6,7 +6,7 @@ import BookmarkCard from './BookmarkCard';
 import FolderCard from './FolderCard';
 import BookmarkPagination from './BookmarkPagination';
 import LibrarySidebar, { type LibrarySection } from './LibrarySidebar';
-import { BookmarkFilters, DomainFilters, LibraryToolbar, ViewControls } from './LibraryToolbar';
+import { BookmarkFilters, DomainFilters, LibraryActions, LibraryToolbar, ViewControls } from './LibraryToolbar';
 import { MoveFilteredDialog } from './MoveFilteredDialog';
 import { ScanPanel } from './ScanPanel';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
@@ -19,6 +19,7 @@ import { useArtistCatalog } from '../hooks/useArtistCatalog';
 import { useLibrary } from '../hooks/useLibrary';
 import { useScan } from '../hooks/useScan';
 import { defaultLibraryFilters, sameLibraryFilters, type Bookmark, type ViewMode, type SortOption } from '../types/bookmark';
+import { isDeadFolder } from '../types/deadUrlScan';
 
 const ThumbnailRulesView = lazy(() => import('./ThumbnailRulesView'));
 const ArtistNameRulesView = lazy(() => import('./artists/ArtistNameRulesView'));
@@ -34,7 +35,6 @@ export default function BookmarkView() {
   } = useAppSelector(state => state.bookmarks);
   const preferences = useBookmarkPreferences();
   const scanner = useScan();
-  const { scan } = scanner;
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [sortOption, setSortOption] = useState<SortOption>('date-desc');
   const [searchText, setSearchText] = useState(searchQuery);
@@ -46,6 +46,7 @@ export default function BookmarkView() {
   const [section, setSection] = useState<LibrarySection>('library');
   const [artistSearch, setArtistSearch] = useState('');
   const showUnavailableOnly = section === 'detected';
+  const scan = scanner.scan;
   const artists = section === 'artists';
   const [checkingDomains, setCheckingDomains] = useState(false);
   const [domainError, setDomainError] = useState<string | null>(null);
@@ -148,8 +149,21 @@ export default function BookmarkView() {
 
   async function toggleScan() {
     if (scan.status === 'running') return scanner.stop();
+    if (showUnavailableOnly) {
+      if (searchText !== searchQuery) dispatch(setSearchQuery(searchText));
+      const deadFolder = folders.find(folder => isDeadFolder(folder.title));
+      const started = await scanner.start(library.deadCandidates, {
+        folderId: deadFolder?.id ?? currentFolderId,
+        searchQuery: '',
+        domain: null,
+        filters: defaultLibraryFilters,
+      });
+      if (started) selectSection('detected');
+      return;
+    }
     if (searchText !== searchQuery) dispatch(setSearchQuery(searchText));
-    const started = await scanner.start(library.scanCandidatesFor(searchText), {
+    const candidates = library.scanCandidatesFor(searchText);
+    const started = await scanner.start(candidates, {
       folderId: currentFolderId, searchQuery: searchText, domain: selectedDomain, filters,
     });
     if (started) selectSection('detected');
@@ -179,10 +193,33 @@ export default function BookmarkView() {
   const hasResults = library.items.length > 0;
   const hasFolders = library.subFolders.length > 0;
   const running = scan.status === 'running';
+  const paused = scan.status === 'stopped' && scan.bookmarkIds.length > 0;
+  const showScanResults = running || paused || scan.status === 'complete';
+
+  async function pauseScan() {
+    await scanner.stop();
+  }
+
+  async function continueScan() {
+    const queuedIds = new Set(scan.bookmarkIds);
+    const candidates = bookmarks.filter(bookmark => queuedIds.has(bookmark.id));
+    const deadFolder = folders.find(folder => isDeadFolder(folder.title));
+    const scope = scan.scope ?? {
+      folderId: showUnavailableOnly ? deadFolder?.id ?? currentFolderId : currentFolderId,
+      searchQuery: showUnavailableOnly ? '' : searchText,
+      domain: showUnavailableOnly ? null : selectedDomain,
+      filters: showUnavailableOnly ? defaultLibraryFilters : filters,
+    };
+    if (await scanner.start(candidates, scope)) selectSection('detected');
+  }
+
+  async function stopScan() {
+    await scanner.stopAndReset();
+  }
   return (
     <div className="app-shell">
       <LibrarySidebar open={drawerOpen} onClose={closeDrawer} section={section} allBookmarkCount={library.allBookmarkCount}
-        detectedCount={library.unavailableCount}
+        detectedCount={showScanResults ? library.unavailableCount : 0}
         onSection={selectSection}
         onNavigate={navigate} />
       <div className="workspace">
@@ -217,19 +254,43 @@ export default function BookmarkView() {
               </Breadcrumbs>
               <div className="library-heading">
                 <h1>{showUnavailableOnly ? 'Enlaces caídos' : title}</h1>
-                <ViewControls view={viewMode} sort={sortOption} size={pageSize}
-                  onView={setViewMode} onSort={value => { setSortOption(value); changePage(1); }}
-                  onSize={size => dispatch(setPageSize(size))} />
+                <div className={showUnavailableOnly ? 'heading-actions detected-heading-actions' : 'heading-actions'}>
+                  {showUnavailableOnly && (
+                    <div className="detected-scan-controls">
+                      <LibraryActions refreshing={refreshing} refresh={refresh} loading={loading}
+                        checkingDomains={checkingDomains} setCheckingDomains={setCheckingDomains} setDomainError={setDomainError}
+                        onScan={toggleScan} busy={scanner.busy} running={running}
+                        paused={paused} onPause={pauseScan} onContinue={continueScan} onStop={stopScan}
+                        detected={showUnavailableOnly}
+                        complete={scan.status === 'complete'}
+                        count={library.deadCandidates.length} checked={library.deadChecked} />
+                      <ScanPanel scan={scan} disabled={loading || checkingDomains || scanner.busy || !!moveIds}
+                        detectedOnly={showUnavailableOnly} atScope={atScope}
+                        count={library.unavailableCount}
+                        reset={async () => { if (await scanner.reset()) selectSection('library'); }}
+                        toggle={() => selectSection('library')}
+                        returnToScope={returnToScope}
+                        move={() => setMoveIds(library.items.map(item => item.id))} />
+                    </div>
+                  )}
+                  {!showUnavailableOnly && (
+                    <LibraryActions refreshing={refreshing} refresh={refresh} loading={loading}
+                      checkingDomains={checkingDomains} setCheckingDomains={setCheckingDomains} setDomainError={setDomainError}
+                      onScan={toggleScan} busy={scanner.busy} running={running}
+                      paused={paused} onPause={pauseScan} onContinue={continueScan} onStop={stopScan}
+                      detected={false} complete={scan.status === 'complete'}
+                      count={library.candidates.length} checked={library.checked} />
+                  )}
+                  <ViewControls view={viewMode} sort={sortOption} size={pageSize}
+                    onView={setViewMode} onSort={value => { setSortOption(value); changePage(1); }}
+                    onSize={size => dispatch(setPageSize(size))} />
+                </div>
               </div>
-              <ScanPanel scan={scan} disabled={loading || checkingDomains || scanner.busy || !!moveIds}
-                detectedOnly={showUnavailableOnly} atScope={atScope} count={library.unavailableCount}
-                reset={async () => { if (await scanner.reset()) selectSection('library'); }}
-                toggle={() => selectSection(showUnavailableOnly ? 'library' : 'detected')}
-                returnToScope={returnToScope}
-                move={() => setMoveIds(library.items.map(item => item.id))} />
               <BookmarkFilters filters={filters} types={preferences.bookmarkTypes}
-                change={value => { setFilters(value); changePage(1); }} />
-              <DomainFilters domains={library.domains} selected={selectedDomain} detected={library.detectedByDomain}
+                change={value => { setFilters(value); changePage(1); }}
+                refresh={refresh} refreshing={refreshing} loading={loading} />
+              <DomainFilters domains={showUnavailableOnly && !showScanResults ? [] : library.domains}
+                selected={selectedDomain} detected={library.detectedByDomain}
                 detectedOnly={showUnavailableOnly} select={domain => { setSelectedDomain(domain); changePage(1); }} />
 
               {domainError && <Alert severity="error" onClose={() => setDomainError(null)}>{domainError}</Alert>}
@@ -251,7 +312,7 @@ export default function BookmarkView() {
                 </section>
               )}
 
-              {!loading && !error && (hasResults || !hasFolders) && (
+              {!loading && !error && (!showUnavailableOnly || showScanResults) && (hasResults || !hasFolders) && (
                 <section>
                   <div className="results-heading">
                     <h2>{library.filtered ? 'Resultados' : 'Favoritos'} <span>{library.items.length}</span></h2>
@@ -294,7 +355,8 @@ export default function BookmarkView() {
           <ArtistPicker cards={cards} post={assignTo} pageSize={pageSize} close={() => setAssignTo(null)} />
         </Suspense>
       )}
-      {moveIds && <MoveFilteredDialog ids={moveIds} close={() => setMoveIds(null)} report={setNotice} />}
+      {moveIds && <MoveFilteredDialog ids={moveIds} close={() => setMoveIds(null)} report={setNotice}
+        folderMenuItems={library.folderMenuItems} />}
       <Snackbar open={!!notice} autoHideDuration={3500} onClose={() => setNotice('')} message={notice}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }} />
     </div>
